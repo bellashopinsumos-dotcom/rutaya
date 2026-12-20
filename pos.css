@@ -1,0 +1,250 @@
+.desk {
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 33%);
+  align-items: start;
+  gap: 20px;
+  background: #111a1c;
+}
+.desk > * {
+  min-width: 0;
+}
+.desk aside,
+.desk article,
+.lookup,
+.start {
+  background: var(--card);
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  padding: 16px;
+}
+.desk h3 {
+  margin: 0 0 16px;
+}
+.lookup,
+.pair,
+.check,
+.step,
+.picks button,
+.records > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.lookup {
+  padding: 12px;
+  color: var(--green);
+  border-color: #3e6359;
+}
+.lookup input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  color: var(--text);
+  border: none;
+  font-size: 14px;
+}
+.picks,
+.rowFields,
+.filters {
+  display: grid;
+  gap: 9px;
+}
+.picks {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  margin: 12px 0 20px;
+  max-height: 215px;
+  overflow: auto;
+}
+.picks button,
+.records > button {
+  text-align: left;
+  padding: 11px;
+  background: #1b292b;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  overflow-wrap: anywhere;
+}
+.picks button:hover:enabled,
+.records > button:hover {
+  border-color: var(--green);
+  background: #203734;
+}
+.picks span,
+.pair b:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.picks em,
+.desk strong,
+.records strong,
+.hints button {
+  color: var(--green);
+  font-style: normal;
+}
+.picks small,
+.records small,
+.start,
+.hints,
+.desk details,
+.desk p,
+.cartTitle small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  margin: 5px 0;
+  line-height: 1.45;
+}
+.pair {
+  justify-content: space-between;
+  margin: 9px 0;
+  font-size: 14px;
+}
+.cartTitle {
+  font-size: 16px;
+  font-weight: 600;
+}
+.cartTitle small {
+  margin-left: auto;
+}
+.desk article {
+  margin-bottom: 10px;
+  padding: 8px 14px;
+}
+.rowFields {
+  grid-template-columns: 130px 1fr 1fr;
+  margin-top: 15px;
+}
+.step {
+  gap: 0;
+  border-radius: 9px;
+  background: #273839;
+}
+.step button,
+.pair button {
+  padding: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.step button {
+  width: 38px;
+  height: 42px;
+}
+.step input {
+  text-align: center;
+  appearance: textfield;
+  padding: 3px;
+}
+.step input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.hints {
+  flex-wrap: wrap;
+  font-size: 12px;
+  gap: 5px;
+  margin: 0 0 6px;
+}
+.hints button {
+  background: #203733;
+  border-radius: 7px;
+  font-size: 12px;
+}
+.due {
+  font-weight: bold;
+  font-size: 21px;
+  padding: 16px 0;
+  border-top: 1px dashed #49645f;
+}
+.check,
+.desk details {
+  font-size: 13px;
+  margin: 12px 0 16px;
+  cursor: pointer;
+  accent-color: var(--green);
+}
+.desk summary {
+  cursor: pointer;
+  color: var(--green);
+}
+.warn {
+  color: #ffca86;
+  font-size: 13px;
+  line-height: 1.4;
+  margin: 6px 0;
+}
+.deskFoot .warn {
+  flex: 1;
+  min-width: 140px;
+}
+.filters {
+  grid-template-columns: 2fr 1fr 1fr 1fr;
+}
+.records > button {
+  width: 100%;
+  margin: 7px 0;
+  display: grid;
+  grid-template-columns: 1fr 2fr 1fr auto;
+}
+.records > button span:last-of-type {
+  text-align: right;
+}
+.receipt td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 850px) {
+  .desk {
+    grid-template-columns: 100%;
+  }
+  .filters {
+    grid-template-columns: 1fr 1fr;
+  }
+  .records > button {
+    grid-template-columns: 1fr 1fr;
+  }
+  .records > button span:nth-child(2) {
+    grid-row: 2;
+    grid-column: 1/-1;
+  }
+  .records svg {
+    display: none;
+  }
+}
+@media (max-width: 530px) {
+  .rowFields {
+    grid-template-columns: 1fr 1fr;
+  }
+  .rowFields > div {
+    grid-column: 1/-1;
+  }
+  .picks {
+    max-height: 180px;
+  }
+  .desk {
+    padding: 10px;
+  }
+  .deskFoot .warn {
+    flex-basis: 100%;
+  }
+  .receipt td,
+  .receipt th {
+    font-size: 11px;
+    padding: 6px;
+    white-space: normal;
+  }
+  .desk input {
+    font-size: 16px;
+  }
+}
+@media print {
+  .receipt .tableWrap {
+    overflow: visible;
+  }
+  .receipt tr {
+    break-inside: avoid;
+  }
+  .receipt th,
+  .receipt td {
+    white-space: normal;
+  }
+}
