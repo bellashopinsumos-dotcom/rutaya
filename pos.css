@@ -248,3 +248,138 @@
     white-space: normal;
   }
 }
+.fin,
+.finTop,
+.finStats,
+.bill {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.finTop {
+  grid-template-columns: 1fr 1.2fr;
+}
+.finStats {
+  grid-template-columns: 1fr 1fr;
+}
+.fin .panel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 20px;
+}
+.fin h1 {
+  font-size: clamp(24px, 3vw, 38px);
+  margin: 12px 0;
+}
+.fin h2 {
+  font-size: 18px;
+}
+.fin p,
+.fin small,
+.finStats {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.fin p {
+  margin: 12px 0;
+}
+.finStats div {
+  background: #101a1c;
+  padding: 13px;
+  border-radius: 12px;
+}
+.finStats b,
+.bill b,
+.flow small {
+  display: block;
+  margin-top: 4px;
+}
+.finStats b {
+  font-size: 17px;
+  color: var(--text);
+}
+.fin .pos {
+  color: #44d8a7;
+}
+.fin .neg {
+  color: #ff9b84;
+}
+.pieBox,
+.slice,
+.tabs {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 16px 0;
+}
+.pie {
+  width: 145px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  margin: auto;
+}
+.pieBox > div + div {
+  flex: 1;
+  min-width: min(100%, 185px);
+}
+.slice {
+  font-size: 13px;
+  gap: 6px;
+}
+.slice i {
+  height: 10px;
+  width: 10px;
+  border-radius: 50%;
+}
+.slice b {
+  margin-left: auto;
+}
+.bill,
+.flow {
+  border-top: 1px solid var(--border);
+  padding: 15px 0;
+  align-items: center;
+  font-size: 14px;
+}
+.bill {
+  grid-template-columns: 1.4fr 1fr auto;
+}
+.tabs button {
+  border: 1px solid #3e5253;
+  border-radius: 24px;
+  padding: 9px 13px;
+  font-size: 13px;
+}
+.tabs button[aria-pressed="true"] {
+  color: #49e1af;
+  background: #173d32;
+  border-color: #388667;
+}
+.flow b {
+  white-space: nowrap;
+}
+@media (max-width: 1050px) {
+  .finTop {
+    grid-template-columns: 100%;
+  }
+}
+@media (max-width: 650px) {
+  .bill {
+    grid-template-columns: 100%;
+    gap: 9px;
+  }
+  .finStats {
+    gap: 6px;
+  }
+  .finStats b {
+    font-size: 14px;
+  }
+  .fin .panel {
+    padding: 14px;
+  }
+  .tabs {
+    gap: 5px;
+  }
+}

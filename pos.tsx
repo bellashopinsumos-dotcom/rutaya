@@ -60,6 +60,7 @@ export function Desk({
   const [rows, setRows] = useState<Row[]>([]),
     [q, search] = useState(""),
     [date, setDate] = useState(today),
+    [due, setDue] = useState(""),
     [method, pay] = useState(methods[0]),
     [customer, select] = useState(""),
     [name, setName] = useState(""),
@@ -128,23 +129,30 @@ export function Desk({
       ? name.trim()
       : data.contacts.find((c) => c.id === customer)?.name ||
         "Consumidor final";
-  const problem = !lines.length
-    ? "Agrega una referencia para empezar."
-    : invalid
-      ? "Revisa cantidad, precio y descuento de " + invalid.name
-      : !Number.isSafeInteger(total)
-        ? "Total inválido"
-        : !date || date > today()
-          ? "Verifica la fecha."
-          : customer === "new" && !who
-            ? "Escribe el nombre del cliente."
-            : real && low && !past
-              ? "Hay precios por debajo del mínimo. Ajusta el valor para continuar."
-              : exception && !reason.trim()
-                ? "Explica el precio de la venta anterior."
-                : bill && (!Number.isSafeInteger(received) || received < total)
-                  ? "Falta efectivo para cubrir la venta."
-                  : "";
+  const credit = real && method === "Crédito";
+  const problem =
+    credit && !customer
+      ? "Selecciona o crea el cliente del crédito."
+      : credit && due && due < date
+        ? "El vencimiento debe ser igual o posterior a la venta."
+        : !lines.length
+          ? "Agrega una referencia para empezar."
+          : invalid
+            ? "Revisa cantidad, precio y descuento de " + invalid.name
+            : !Number.isSafeInteger(total)
+              ? "Total inválido"
+              : !date || date > today()
+                ? "Verifica la fecha."
+                : customer === "new" && !who
+                  ? "Escribe el nombre del cliente."
+                  : real && low && !past
+                    ? "Hay precios por debajo del mínimo. Ajusta el valor para continuar."
+                    : exception && !reason.trim()
+                      ? "Explica el precio de la venta anterior."
+                      : bill &&
+                          (!Number.isSafeInteger(received) || received < total)
+                        ? "Falta efectivo para cubrir la venta."
+                        : "";
   async function confirm() {
     if (problem || saving || !review) return;
     const client: Contact | undefined =
@@ -170,6 +178,7 @@ export function Desk({
       date,
       type,
       method: real ? method : "",
+      due: credit ? due : undefined,
       notes,
       lines,
       total,
@@ -414,6 +423,7 @@ export function Desk({
             <>
               <p>
                 {date} · {real ? method : "Sin movimiento de inventario"}
+                {credit && due && " · Vence " + due}
               </p>
               <p>{notes}</p>
               {exception && (
@@ -497,6 +507,23 @@ export function Desk({
                       ))}
                     </select>
                   </label>
+                  {credit && (
+                    <>
+                      <label className="field">
+                        Vencimiento opcional
+                        <input
+                          type="date"
+                          min={date}
+                          value={due}
+                          onChange={(e) => setDue(e.target.value)}
+                        />
+                      </label>
+                      <p>
+                        El saldo quedará por cobrar. Registra los abonos en
+                        Finanzas.
+                      </p>
+                    </>
+                  )}
                 </>
               )}
               <label className="field">
