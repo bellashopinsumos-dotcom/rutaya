@@ -33,7 +33,7 @@ function openDatabase(): Promise<IDBDatabase> {
   });
   return database;
 }
-export async function read() {
+export async function readLocal() {
   const db = await openDatabase();
   const result = await new Promise<RecordV1 | undefined>((resolve, reject) => {
     const req = db
@@ -50,7 +50,7 @@ export async function read() {
     user: "Este navegador",
   };
 }
-export async function write(payload: State, revision: number, backup = false) {
+async function writeLocal(payload: State, revision: number, backup = false) {
   const db = await openDatabase();
   return new Promise<{ revision: number }>((resolve, reject) => {
     const tx = db.transaction("workspace", "readwrite");
@@ -102,4 +102,97 @@ export async function previousCopy() {
     req.onsuccess = () => resolve(req.result?.state);
     req.onerror = () => reject(req.error);
   });
+}
+
+import { makeSecret, pairing, pull, push, redeem } from "./cloud";
+let active = "";
+export function linked() {
+  return !!active;
+}
+async function binding() {
+  const db = await openDatabase();
+  return new Promise<string>((resolve, reject) => {
+    const r = db
+      .transaction("workspace", "readonly")
+      .objectStore("workspace")
+      .get("rutaya-cloud");
+    r.onsuccess = () => resolve(r.result || "");
+    r.onerror = () => reject(r.error);
+  });
+}
+async function bind(s: string, rev: number) {
+  const db = await openDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("workspace", "readwrite");
+    const t = tx.objectStore("workspace");
+    const old = t.get("rutaya-cloud"),
+      current = t.get("main");
+    current.onsuccess = () => {
+      if (
+        (old.result && old.result !== s) ||
+        (current.result?.revision ?? 0) !== rev
+      ) {
+        tx.abort();
+        return;
+      }
+      t.put(s, "rutaya-cloud");
+    };
+    tx.oncomplete = () => resolve();
+    tx.onabort = () =>
+      reject(Error("Cambió el contenido local. Recarga antes de vincular."));
+  });
+  active = s;
+}
+export async function connect(mode: string, code: string, revision: number) {
+  if (await binding())
+    throw Error("Este navegador ya está vinculado. Recarga los datos.");
+  const local = await readLocal();
+  if (local.revision !== revision)
+    throw Error("Recarga el navegador antes de continuar.");
+  if (mode === "activar") {
+    if (!local.state || !local.revision)
+      throw Error(
+        "Abre este enlace en el computador y navegador donde están las facturas.",
+      );
+    const s = localStorage.getItem("rutaya-init") || makeSecret();
+    localStorage.setItem("rutaya-init", s);
+    try {
+      await push(s, local.state, 0, code);
+    } catch (e) {
+      const existing = await pull(s).catch(() => null);
+      if (!existing?.state) throw e;
+    }
+    await bind(s, revision);
+    localStorage.removeItem("rutaya-init");
+  } else {
+    const s = await redeem(code);
+    if (!(await pull(s)).state)
+      throw Error("No se encontró la copia del negocio.");
+    await bind(s, revision);
+  }
+}
+export async function createQR() {
+  return pairing(active);
+}
+export async function read() {
+  active = await binding();
+  if (!active) return readLocal();
+  const result = await pull(active);
+  if (!result.state)
+    throw Error("La nube no devolvió datos. Vuelve a intentar.");
+  return { ...result, user: "Nube privada" };
+}
+export async function changes(revision: number) {
+  if (!active) return;
+  const r = await pull(active, revision);
+  return r.state ? r : undefined;
+}
+export async function write(payload: State, revision: number, backup = false) {
+  const s = await binding();
+  if (s !== active)
+    throw Error("Se cambió el dispositivo vinculado. Recarga la página.");
+  if (!s) return writeLocal(payload, revision, backup);
+  if (backup)
+    throw Error("La importación manual está bloqueada para proteger la nube.");
+  return push(s, payload, revision);
 }
