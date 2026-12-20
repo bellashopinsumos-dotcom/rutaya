@@ -1,27 +1,51 @@
-import {createClient} from '@supabase/supabase-js'
-export const db=createClient('https://fzawdsuksyckvynrqzpf.supabase.co','sb_publishable_h_dbUrVKk129HziOD_Fmpg_bkcDlNy9',{auth:{storageKey:'mi-negocio-erp-session',detectSessionInUrl:false}})
-export async function owner(){
- const {data:{user},error}=await db.auth.getUser()
- if(error||!user)throw Error('Inicia sesión nuevamente.')
- return user
+import type {State} from './model'
+
+type RecordV1 = {state: State; revision: number};
+let database: Promise<IDBDatabase> | null = null;
+function openDatabase():Promise<IDBDatabase> {
+ if(database)return database;
+ database = new Promise((resolve,reject)=>{
+  if(!globalThis.indexedDB){reject(Error('Este navegador no permite guardar los datos locales.'));return;}
+  const request=indexedDB.open('mi-negocio-erp-local-v1',1);
+  request.onupgradeneeded=()=>{request.result.createObjectStore('workspace');};
+  request.onsuccess=()=>{const db=request.result;db.onversionchange=()=>{db.close();database=null};resolve(db)};
+  request.onerror=()=>reject(request.error||Error('No se pudo acceder al almacenamiento local.'));
+  request.onblocked=()=>reject(Error('Cierra las otras pestañas del ERP y recarga.'));
+ });
+ database.catch(()=>{database=null});
+ return database;
 }
 export async function read(){
- const user=await owner()
- const {data,error}=await db.from('erp_workspaces').select('payload,revision').eq('owner',user.id).maybeSingle()
- if(error)throw Error('Base ERP no disponible. Revisa la migración y los permisos de Supabase.')
- return {state:data?.payload,revision:data?.revision??0,user:user.email||''}
+ const db=await openDatabase();
+ const result=await new Promise<RecordV1|undefined>((resolve,reject)=>{
+  const req=db.transaction('workspace','readonly').objectStore('workspace').get('main');
+  req.onsuccess=()=>resolve(req.result);
+  req.onerror=()=>reject(req.error||Error('No se pudieron leer los datos'));
+ });
+ return {state:result?.state,revision:result?.revision??0,user:'Este navegador'};
 }
-export async function write(payload:any,revision:number){
- const user=await owner()
- const {data,error}=await db.rpc('erp_save',{p_owner:user.id,p_revision:revision,p_payload:payload})
- if(error)throw Error(error.message.includes('conflict')?'Hay cambios en otro dispositivo. Recarga los datos.':'No se pudo guardar. Revisa la conexión y los permisos.')
- return {revision:data}
+export async function write(payload:State,revision:number){
+ const db=await openDatabase();
+ return new Promise<{revision:number}>((resolve,reject)=>{
+  const tx=db.transaction('workspace','readwrite');
+  const table=tx.objectStore('workspace');
+  const next=revision+1;let conflict=false;
+  const req=table.get('main');
+  req.onsuccess=()=>{
+   if((req.result?.revision??0)!==revision){conflict=true;tx.abort();return}
+   table.put({state:payload,revision:next},'main');
+  };
+  tx.oncomplete=()=>resolve({revision:next});
+  tx.onabort=()=>reject(Error(conflict?'Hay cambios en otra pestaña. Recarga los datos antes de guardar.':'No se pudo guardar. Revisa el espacio disponible en el navegador.'));
+  tx.onerror=()=>reject(tx.error||Error('Error al guardar los datos'));
+ });
 }
-export const photos=db.storage.from('erp-photos')
 export async function uploadPhoto(file:File){
- if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>8388608)throw Error('Usa JPG, PNG o WebP de hasta 8 MB.')
- const path=(await owner()).id+'/'+crypto.randomUUID()
- const {error}=await photos.upload(path,file)
- if(error)throw Error('No se pudo cargar la foto en Supabase.')
- return {url:path}
+ if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>8388608)throw Error('Usa JPG, PNG o WebP de hasta 8 MB.');
+ return new Promise<{url:string}>((resolve,reject)=>{
+  const reader=new FileReader();
+  reader.onload=()=>resolve({url:String(reader.result)});
+  reader.onerror=()=>reject(Error('No se pudo leer la fotografía.'));
+  reader.readAsDataURL(file);
+ });
 }
