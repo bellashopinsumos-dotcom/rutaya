@@ -112,7 +112,7 @@ export function Desk({
     cost = sum(lines.map((l) => l.cost * l.qty)),
     sub = sum(lines.map((l) => l.base * l.qty));
   const low = lines.some((l) => l.price < priceRule(l.cost, s).min),
-    exception = real && low && past;
+    exception = real && low;
   const invalid = lines.find(
     (l, i) =>
       !Number.isSafeInteger(l.qty) ||
@@ -145,14 +145,10 @@ export function Desk({
                 ? "Verifica la fecha."
                 : customer === "new" && !who
                   ? "Escribe el nombre del cliente."
-                  : real && low && !past
-                    ? "Hay precios por debajo del mínimo. Ajusta el valor para continuar."
-                    : exception && !reason.trim()
-                      ? "Explica el precio de la venta anterior."
-                      : bill &&
-                          (!Number.isSafeInteger(received) || received < total)
-                        ? "Falta efectivo para cubrir la venta."
-                        : "";
+                  : bill &&
+                      (!Number.isSafeInteger(received) || received < total)
+                    ? "Falta efectivo para cubrir la venta."
+                    : "";
   async function confirm() {
     if (problem || saving || !review) return;
     const client: Contact | undefined =
@@ -186,7 +182,9 @@ export function Desk({
       status: "Confirmada",
       cash: bill ? received : undefined,
       historical: real && past,
-      exception: exception ? reason.trim() : undefined,
+      exception: exception
+        ? reason.trim() || "Precio acordado por debajo del mínimo sugerido"
+        : undefined,
     };
     const qty = new Map(lines.map((l) => [l.productId, l.qty]));
     const products = real
@@ -221,7 +219,10 @@ export function Desk({
           number +
           " · " +
           date +
-          (exception ? " · Bajo mínimo · " + reason.trim() : ""),
+          (exception
+            ? " · Bajo mínimo sugerido" +
+              (reason.trim() ? " · " + reason.trim() : "")
+            : ""),
       )
     )
       view(sale);
@@ -398,15 +399,15 @@ export function Desk({
                           edit(p, { price: String(rule.min), discount: "" })
                         }
                       >
-                        Mínimo {money(rule.min)}
+                        Mínimo sugerido {money(rule.min)}
                       </button>
                     </div>
                   </>
                 )}
                 {l.price < rule.min && (
                   <div className="warn">
-                    Precio neto {money(l.price)} · Por debajo del mínimo de{" "}
-                    {money(rule.min)}
+                    Precio neto {money(l.price)} · Por debajo del mínimo
+                    sugerido de {money(rule.min)}. Puedes continuar.
                   </div>
                 )}
               </article>
@@ -426,8 +427,8 @@ export function Desk({
                 {credit && due && " · Vence " + due}
               </p>
               <p>{notes}</p>
-              {exception && (
-                <p className="warn">Excepción al mínimo · {reason}</p>
+              {exception && reason.trim() && (
+                <p className="warn">Motivo de la rebaja · {reason}</p>
               )}
             </>
           ) : (
@@ -489,7 +490,7 @@ export function Desk({
                   </label>
                   {exception && (
                     <label className="field">
-                      Motivo del precio inferior (interno)
+                      Motivo de la rebaja (opcional, interno)
                       <input
                         value={reason}
                         onChange={(e) => explain(e.target.value)}
@@ -578,12 +579,7 @@ export function Desk({
             </p>
           </details>
           {review && real && (
-            <p>
-              Se descontarán {units} unidades del inventario.
-              {exception
-                ? " Al confirmar aceptas registrar el precio inferior al mínimo."
-                : ""}
-            </p>
+            <p>Se descontarán {units} unidades del inventario.</p>
           )}
         </aside>
       </div>
@@ -610,11 +606,9 @@ export function Desk({
         >
           {review ? <Check size={16} /> : <ArrowRight size={16} />}
           {review
-            ? exception
-              ? "Confirmar excepción"
-              : real
-                ? "Confirmar venta"
-                : "Guardar cotización"
+            ? real
+              ? "Confirmar venta"
+              : "Guardar cotización"
             : "Revisar"}{" "}
           · {money(total)}
         </button>
