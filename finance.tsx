@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import {
   State,
+  Sale,
   paid,
   sum,
   money,
@@ -11,7 +12,29 @@ import {
 } from "./model";
 import { buyer } from "./pos";
 
+export function collectionSummary(data: State) {
+  const docs = new Map(
+    data.sales.filter((d) => d.status === "Confirmada").map((d) => [d.id, d]),
+  );
+  const rows = (data.payments || [])
+    .filter((p) => docs.has(p.source))
+    .map((p) => ({ ...p, doc: docs.get(p.source)! }))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const active = rows.filter((p) => !p.voided),
+    advances = active.filter((p) => p.doc.type !== "Venta");
+  const sales = sum(
+    [...docs.values()]
+      .filter((d) => d.type === "Venta")
+      .map((d) => (d.method === "Crédito" ? paid(data, d.id) : d.total)),
+  );
+  const deposits = sum(advances.map((p) => p.amount));
+  return { rows, sales, deposits, total: sales + deposits, active, advances };
+}
+
 type Entry = {
+  quote?: boolean;
+  detail?: string;
+  origin?: string;
   id: string;
   date: string;
   label: string;
@@ -33,28 +56,22 @@ export function ledger(data: State) {
     if (e.method === "Crédito" || e.loan) accounts.push(e);
     else flows.push(e);
   }
-  for (const doc of data.sales)
-    if (doc.type === "Cotización" && doc.status === "Confirmada")
-      for (const p of data.payments || [])
-        if (p.source === doc.id && !p.voided)
-          flows.push({
-            ...p,
-            incoming: true,
-            category: "Anticipo",
-            label: doc.number + " · " + buyer(data, doc),
-          });
-  for (const x of data.sales)
-    if (x.type === "Venta" && x.status === "Confirmada")
-      push({
-        id: x.id,
-        date: x.date,
-        label: x.number + " · " + buyer(data, x),
-        category: "Venta",
-        amount: x.total,
-        incoming: true,
-        method: x.method,
-        due: x.due,
-      });
+  for (const x of data.sales) {
+    if (x.status !== "Confirmada") continue;
+    const quote = x.type === "Cotización";
+    push({
+      id: x.id,
+      date: x.date,
+      label: x.number + " · " + buyer(data, x),
+      detail: x.lines.map((l) => l.qty + " × " + l.name).join(" · "),
+      category: quote ? "Reserva" : "Venta",
+      quote,
+      amount: x.total,
+      incoming: true,
+      method: quote ? "Crédito" : x.method,
+      due: x.due,
+    });
+  }
   for (const p of data.purchases)
     if (p.status === "Recibido")
       push({
@@ -66,6 +83,18 @@ export function ledger(data: State) {
           (data.contacts.find((c) => c.id === p.supplier)?.name ||
             "Sin proveedor"),
         category: "Compra",
+        detail: [
+          ...p.lines.map(
+            (l) =>
+              l.qty +
+              " × " +
+              (data.products.find((x) => x.id === l.productId)?.name ||
+                "Producto") +
+              " · " +
+              money(l.qty * l.unitCost),
+          ),
+          ...p.expenses.map((e) => e.label + " · " + money(e.amount)),
+        ].join(" / "),
         amount: allocate(p).total,
         incoming: false,
         method: p.method || "Contado",
@@ -92,10 +121,15 @@ export function ledger(data: State) {
           flows.push({
             ...e,
             id: p.id,
+            origin: e.id,
             date: p.date,
             amount: p.amount,
             category: e.incoming
-              ? "Cobro"
+              ? e.quote
+                ? "Anticipo de reserva"
+                : p.advance
+                  ? "Anticipo aplicado"
+                  : "Cobro · " + e.category
               : e.loan
                 ? "Pago de préstamo"
                 : "Pago · " + e.category,
@@ -129,10 +163,85 @@ export function ledger(data: State) {
     out: total(false),
     owed: debt(false),
     pending: debt(true),
+    confirmedPending: sum(
+      bills.filter((b) => b.incoming && !b.quote).map((b) => b.balance),
+    ),
+    quotePending: sum(bills.filter((b) => b.quote).map((b) => b.balance)),
+    debtPaid: sum(bills.filter((b) => !b.incoming).map((b) => b.collected)),
+    sold: sum(
+      data.sales
+        .filter((x) => x.type === "Venta" && x.status === "Confirmada")
+        .map((x) => x.total),
+    ),
+    collections: collectionSummary(data),
   };
 }
 
+export function Summary({
+  data,
+  go,
+  book = ledger(data),
+}: {
+  data: State;
+  go?: () => void;
+  book?: ReturnType<typeof ledger>;
+}) {
+  const c = book.collections,
+    credit = sum(
+      c.active
+        .filter((p) => p.doc.type === "Venta" && p.doc.method === "Crédito")
+        .map((p) => p.amount),
+    );
+  const metrics = [
+    ["Total vendido", book.sold, "Ventas confirmadas"],
+    ["Recibido de clientes", c.total, "Contado + abonos y anticipos"],
+    [
+      "Por cobrar con reservas",
+      book.pending,
+      money(book.confirmedPending) +
+        " en firme · " +
+        money(book.quotePending) +
+        " en reservas",
+    ],
+    ["Por pagar", book.owed, "Saldo de préstamos, compras y gastos a crédito"],
+    ["Ventas de contado", c.sales - credit, "Pagadas al vender"],
+    ["Abonos a ventas", credit, "Incluye anticipos ya facturados"],
+    ["Anticipos de reservas", c.deposits, "Cotizaciones todavía sin facturar"],
+    ["Abonos a deudas", book.debtPaid, "Pagos realizados a acreedores"],
+  ] as const;
+  return (
+    <section className="panel sum12">
+      <div className="panelTitle">
+        <h2>Dinero del negocio</h2>
+        {go && (
+          <button className="textBtn" onClick={go}>
+            Ver Finanzas →
+          </button>
+        )}
+      </div>
+      <div className="metrics12">
+        {metrics.map(([label, value, desc]) => (
+          <div key={label}>
+            <span>{label}</span>
+            <strong>{money(value)}</strong>
+            <small>{desc}</small>
+          </div>
+        ))}
+      </div>
+      <div className="net12">
+        <span>
+          Flujo neto registrado <b>{money(book.income - book.out)}</b>
+        </span>
+        <small>
+          Entradas {money(book.income)} menos salidas {money(book.out)} · Sin
+          saldo inicial
+        </small>
+      </div>
+    </section>
+  );
+}
 type Props = {
+  view: (doc: Sale) => void;
   data: State;
   save: (s: State, event: string) => Promise<boolean>;
   methods: string[];
@@ -140,8 +249,17 @@ type Props = {
   Modal: React.ElementType;
   error: string;
 };
-export function Finance({ data, save, methods, saving, Modal, error }: Props) {
-  const { flows, bills, income, out, owed, pending } = ledger(data);
+export function Finance({
+  view,
+  data,
+  save,
+  methods,
+  saving,
+  Modal,
+  error,
+}: Props) {
+  const book = ledger(data);
+  const { flows, bills, income, out, owed, pending } = book;
   const [filter, setFilter] = useState("Todos"),
     [kind, setKind] = useState("Todos"),
     [q, query] = useState(""),
@@ -152,10 +270,18 @@ export function Finance({ data, save, methods, saving, Modal, error }: Props) {
     [note, setNote] = useState("");
   const bill = bills.find((b) => b.id === id),
     net = income - out;
+  const [section, focus] = useState("");
+  const loans = sum(
+    data.transactions.filter((t) => t.loan).map((t) => t.amount),
+  );
+  const groupName = (f: Entry) =>
+    f.category +
+    " · " +
+    (bills.find((b) => b.id === f.origin)?.label || f.label);
   const groups = new Map<string, number>();
   for (const f of flows)
     if (!f.incoming)
-      groups.set(f.category, (groups.get(f.category) || 0) + f.amount);
+      groups.set(groupName(f), (groups.get(groupName(f)) || 0) + f.amount);
   let angle = 0;
   const parts = Array.from(groups)
     .sort((a, b) => b[1] - a[1])
@@ -186,6 +312,7 @@ export function Finance({ data, save, methods, saving, Modal, error }: Props) {
       id: uid(),
       source: bill.id,
       balanceAfter: bill.balance - Number(amount),
+      advance: bill.quote,
       date,
       amount: +amount,
       method,
@@ -194,7 +321,11 @@ export function Finance({ data, save, methods, saving, Modal, error }: Props) {
     if (
       await save(
         { ...data, payments: [p, ...(data.payments || [])] },
-        (bill.incoming ? "Cobro" : "Pago") +
+        (bill.quote
+          ? "Anticipo de reserva"
+          : bill.incoming
+            ? "Cobro"
+            : "Pago") +
           " · " +
           bill.label +
           " · " +
@@ -227,38 +358,34 @@ export function Finance({ data, save, methods, saving, Modal, error }: Props) {
         ? b.incoming && b.balance
         : filter === "Por pagar"
           ? !b.incoming && b.balance
-          : b.status === filter),
+          : filter === "Reservas"
+            ? b.quote
+            : b.status === filter),
   );
   const list = flows.filter(
     (f) =>
       (kind === "Todos" || f.incoming === (kind === "Entradas")) &&
-      [f.category, f.label, f.method, f.date]
+      (!section || groupName(f) === section) &&
+      [f.category, f.label, f.detail, f.method, f.date]
         .join(" ")
         .toLowerCase()
         .includes(q.trim().toLowerCase()),
   );
   return (
     <div className="fin">
+      <Summary data={data} book={book} />
       <div className="finTop">
         <section className="panel">
-          <small>FLUJO NETO ACUMULADO</small>
-          <h1 className={net < 0 ? "neg" : "pos"}>
-            {net > 0 ? "+" : ""}
-            {money(net)}
-          </h1>
+          <h2>Origen de las entradas</h2>
           <p>
-            {net < 0
-              ? "Salidas superiores a las entradas"
-              : net > 0
-                ? "Entradas superiores a las salidas"
-                : "Entradas y salidas iguales"}{" "}
-            · Sin saldo inicial
+            De los {money(income)} recibidos, {money(book.collections.total)}{" "}
+            corresponden a clientes.
           </p>
           <div className="finStats">
             {[
-              ["Entradas", income],
-              ["Salidas", out],
-              ["Por cobrar", pending],
+              ["Préstamos recibidos", loans],
+              ["Otros ingresos", income - loans - book.collections.total],
+              ["Por cobrar en firme", book.confirmedPending],
               ["Por pagar", owed],
             ].map(([k, v]) => (
               <div key={k}>
@@ -268,7 +395,8 @@ export function Finance({ data, save, methods, saving, Modal, error }: Props) {
             ))}
           </div>
           <p>
-            Flujo si cobras y pagas todo <b>{money(net + pending - owed)}</b>
+            Al cobrar y pagar las cuentas en firme{" "}
+            <b>{money(net + book.confirmedPending - owed)}</b>
           </p>
         </section>
         <section className="panel">
@@ -285,39 +413,56 @@ export function Finance({ data, save, methods, saving, Modal, error }: Props) {
             />
             <div>
               {parts.map((p) => (
-                <div className="slice" key={p.name}>
+                <button
+                  className="slice"
+                  key={p.name}
+                  onClick={() => {
+                    setKind("Salidas");
+                    focus(p.name);
+                    query("");
+                    document
+                      .getElementById("flows12")
+                      ?.scrollIntoView?.({ behavior: "smooth" });
+                  }}
+                >
                   <i style={{ background: p.color }} />
                   {p.name} · {((100 * p.value) / out).toFixed(1)}%{" "}
-                  <b>{money(p.value)}</b>
-                </div>
+                  <b>{money(p.value)} ↘</b>
+                </button>
               ))}
               {!out && <p>Aún no hay salidas.</p>}
             </div>
           </div>
           <p>
-            Incluye compras pagadas, gastos y pagos de deuda. Los préstamos
-            recibidos aumentan la caja, no la utilidad.
+            Toca un concepto para ver los pagos y el detalle del pedido. Los
+            préstamos recibidos se contabilizan en caja y se excluyen de la
+            utilidad.
           </p>
         </section>
       </div>
       <section className="panel">
         <h2>Créditos y abonos</h2>
         <p>
-          Registra los abonos aquí para evitar duplicarlos como movimientos
-          manuales.
+          Por cobrar incluye los saldos de reservas. Al facturar, los anticipos
+          se trasladan a la venta sin duplicarse.
         </p>
         <div className="tabs">
-          {["Todos", "Por cobrar", "Por pagar", "Vencido", "Pagado"].map(
-            (x) => (
-              <button
-                key={x}
-                aria-pressed={filter === x}
-                onClick={() => setFilter(x)}
-              >
-                {x}
-              </button>
-            ),
-          )}
+          {[
+            "Todos",
+            "Por cobrar",
+            "Por pagar",
+            "Reservas",
+            "Vencido",
+            "Pagado",
+          ].map((x) => (
+            <button
+              key={x}
+              aria-pressed={filter === x}
+              onClick={() => setFilter(x)}
+            >
+              {x}
+            </button>
+          ))}
         </div>
         {show.map((b) => (
           <div className="bill" key={b.id}>
@@ -325,7 +470,18 @@ export function Finance({ data, save, methods, saving, Modal, error }: Props) {
               <small className={b.incoming ? "pos" : "neg"}>
                 {b.incoming ? "POR COBRAR" : "POR PAGAR"} · {b.status}
               </small>
-              <b>{b.label}</b>
+              <b>
+                {b.category} · {b.label}
+              </b>
+              <small>{b.detail}</small>
+              {data.sales.some((d) => d.id === b.id) && (
+                <button
+                  className="textBtn"
+                  onClick={() => view(data.sales.find((d) => d.id === b.id)!)}
+                >
+                  Ver {b.quote ? "cotización" : "venta"} →
+                </button>
+              )}
               <small>
                 {b.date}
                 {b.due && " · Vence " + b.due}
@@ -361,14 +517,22 @@ export function Finance({ data, save, methods, saving, Modal, error }: Props) {
           </p>
         )}
       </section>
-      <section className="panel">
+      <section className="panel" id="flows12">
         <h2>Movimientos de caja</h2>
+        {section && (
+          <button className="textBtn" onClick={() => focus("")}>
+            {section} × Quitar filtro
+          </button>
+        )}
         <div className="tabs">
           {["Todos", "Entradas", "Salidas"].map((x) => (
             <button
               key={x}
               aria-pressed={kind === x}
-              onClick={() => setKind(x)}
+              onClick={() => {
+                focus("");
+                setKind(x);
+              }}
             >
               {x}
             </button>
@@ -382,14 +546,26 @@ export function Finance({ data, save, methods, saving, Modal, error }: Props) {
             placeholder="Concepto, categoría, fecha o medio de pago"
           />
         </label>
+        <p>
+          {list.length} movimientos · Entradas{" "}
+          {money(sum(list.filter((x) => x.incoming).map((x) => x.amount)))} ·
+          Salidas{" "}
+          {money(sum(list.filter((x) => !x.incoming).map((x) => x.amount)))}
+        </p>
         {list.map((f) => (
           <div className="pair flow" key={f.id}>
-            <span>
+            <div>
               {f.category} · {f.label}
+              {f.detail && (
+                <details>
+                  <summary>Ver detalle del documento</summary>
+                  {f.detail}
+                </details>
+              )}
               <small>
                 {f.date} · {f.method}
               </small>
-            </span>
+            </div>
             <b className={f.incoming ? "pos" : "neg"}>
               {f.incoming ? "+" : "−"}
               {money(f.amount)}
