@@ -23,6 +23,7 @@ import {
 
 type Row = { p: Product; qty: string; price: string; discount: string };
 type Props = {
+  original?: Sale;
   data: State;
   type: Sale["type"];
   methods: string[];
@@ -46,6 +47,7 @@ export const buyer = (data: State, x: Sale) =>
   data.contacts.find((c) => c.id === x.customer)?.name ||
   "Consumidor final";
 export function Desk({
+  original,
   data,
   type,
   methods,
@@ -57,23 +59,44 @@ export function Desk({
   Modal,
   Photo,
 }: Props) {
-  const info = reservations(data),
+  const metadataOnly = !!original && type === "Venta";
+  const deposits = original ? paid(data, original.id) : 0;
+  const info = reservations(data, original?.id),
     stock = (p: Product) => info(p).free;
-  const [rows, setRows] = useState<Row[]>([]),
+  const [rows, setRows] = useState<Row[]>(
+      () =>
+        original?.lines.map((l) => ({
+          p:
+            data.products.find((p) => p.id === l.productId) ??
+            ({
+              id: l.productId,
+              name: l.name,
+              active: false,
+              stock: 0,
+              reserved: 0,
+              cost: l.cost,
+              sku: l.sku || "",
+            } as Product),
+          qty: String(l.qty),
+          price: String(l.base ?? l.price),
+          discount: l.base && l.base > l.price ? String(l.base - l.price) : "",
+        })) ?? [],
+    ),
     [q, search] = useState(""),
-    [date, setDate] = useState(today),
-    [due, setDue] = useState(""),
-    [method, pay] = useState(methods[0]),
-    [customer, select] = useState(""),
+    [date, setDate] = useState(() => original?.date ?? today()),
+    [due, setDue] = useState(original?.due ?? ""),
+    [method, pay] = useState(original?.method || methods[0]),
+    [customer, select] = useState(original?.customer ?? ""),
     [name, setName] = useState(""),
     [phone, setPhone] = useState(""),
-    [notes, note] = useState(""),
+    [notes, note] = useState(original?.notes ?? ""),
+    [memo, setMemo] = useState(original?.internalNote ?? ""),
     [cash, receive] = useState(""),
     [past, history] = useState(false),
     [reason, explain] = useState(""),
     [review, preview] = useState(false);
   const real = type === "Venta",
-    bill = real && method === "Efectivo",
+    bill = !metadataOnly && real && method === "Efectivo",
     s = data.settings;
   const products = data.products.filter(
     (p) =>
@@ -115,9 +138,10 @@ export function Desk({
     cost = sum(lines.map((l) => l.cost * l.qty)),
     sub = sum(lines.map((l) => l.base * l.qty));
   const low = lines.some((l) => l.price < priceRule(l.cost, s).min),
-    exception = real && low;
+    exception = !metadataOnly && real && low;
   const invalid = lines.find(
     (l, i) =>
+      !rows[i].p.active ||
       !Number.isSafeInteger(l.qty) ||
       l.qty < 1 ||
       l.qty > stock(rows[i].p) ||
@@ -134,24 +158,34 @@ export function Desk({
         "Consumidor final";
   const credit = real && method === "Crédito";
   const problem =
-    credit && !customer
-      ? "Selecciona o crea el cliente del crédito."
-      : credit && due && due < date
-        ? "El vencimiento debe ser igual o posterior a la venta."
-        : !lines.length
-          ? "Agrega una referencia para empezar."
-          : invalid
-            ? "Revisa cantidad, precio y descuento de " + invalid.name
-            : !Number.isSafeInteger(total)
-              ? "Total inválido"
-              : !date || date > today()
-                ? "Verifica la fecha."
-                : customer === "new" && !who
-                  ? "Escribe el nombre del cliente."
-                  : bill &&
-                      (!Number.isSafeInteger(received) || received < total)
-                    ? "Falta efectivo para cubrir la venta."
-                    : "";
+    original &&
+    !data.sales.some(
+      (x) =>
+        x.id === original.id && x.status === "Confirmada" && x.type === type,
+    )
+      ? "El documento ya no se puede editar. Recarga los datos."
+      : !metadataOnly && deposits > total
+        ? "El total no puede ser inferior a los abonos de " +
+          money(deposits) +
+          ". Revisa el documento antes de guardar."
+        : credit && !customer && (!metadataOnly || deposits < total)
+          ? "Selecciona o crea el cliente del crédito."
+          : credit && due && due < date
+            ? "El vencimiento debe ser igual o posterior a la venta."
+            : !lines.length
+              ? "Agrega una referencia para empezar."
+              : !metadataOnly && invalid
+                ? "Revisa cantidad, precio y descuento de " + invalid.name
+                : !Number.isSafeInteger(total)
+                  ? "Total inválido"
+                  : !date || date > today()
+                    ? "Verifica la fecha."
+                    : customer === "new" && !who
+                      ? "Escribe el nombre del cliente."
+                      : bill &&
+                          (!Number.isSafeInteger(received) || received < total)
+                        ? "Falta efectivo para cubrir la venta."
+                        : "";
   async function confirm() {
     if (problem || saving || !review) return;
     const client: Contact | undefined =
@@ -168,7 +202,69 @@ export function Desk({
           }
         : undefined;
     const number =
+      original?.number ??
       s.prefix + "-" + String(data.sales.length + 1).padStart(5, "0");
+    if (original) {
+      const next: Sale = {
+        ...original,
+        customer: client?.id || customer,
+        buyer: who,
+        notes,
+        internalNote: memo.trim(),
+        ...(!metadataOnly ? { lines, total, cost } : {}),
+      };
+      const before = buyer(data, original);
+      const changes = metadataOnly
+        ? []
+        : [
+            ...new Set([...original.lines, ...lines].map((l) => l.productId)),
+          ].flatMap((productId) => {
+            const count = (list: Sale["lines"]) =>
+              sum(
+                list.filter((l) => l.productId === productId).map((l) => l.qty),
+              );
+            const delta = count(lines) - count(original.lines);
+            return delta
+              ? [
+                  {
+                    id: uid(),
+                    date: today(),
+                    productId,
+                    qty: Math.abs(delta),
+                    kind:
+                      delta > 0
+                        ? "Reserva por edición"
+                        : "Liberación por edición",
+                    note: number,
+                  },
+                ]
+              : [];
+          });
+      const event =
+        "Edición " +
+        number +
+        " · " +
+        before +
+        " → " +
+        who +
+        " · " +
+        money(original.total) +
+        " → " +
+        money(next.total);
+      if (
+        await save(
+          {
+            ...data,
+            contacts: client ? [client, ...data.contacts] : data.contacts,
+            movements: [...changes, ...data.movements],
+            sales: data.sales.map((x) => (x.id === original.id ? next : x)),
+          },
+          event,
+        )
+      )
+        view(next);
+      return;
+    }
     const sale: Sale = {
       id: uid(),
       number,
@@ -179,6 +275,7 @@ export function Desk({
       method: real ? method : "",
       due: credit ? due : undefined,
       notes,
+      internalNote: memo.trim(),
       lines,
       total,
       cost,
@@ -234,9 +331,13 @@ export function Desk({
       title={
         review
           ? "Revisar " + type.toLowerCase()
-          : real
-            ? "Nueva venta"
-            : "Nueva cotización · Reserva de inventario"
+          : original
+            ? (metadataOnly
+                ? "Editar cliente y notas · "
+                : "Editar cotización · ") + original.number
+            : real
+              ? "Nueva venta"
+              : "Nueva cotización · Reserva de inventario"
       }
       onClose={() => {
         if (
@@ -248,7 +349,7 @@ export function Desk({
     >
       <div className="modalBody desk" key={String(review)}>
         <div>
-          {!review && (
+          {!review && !metadataOnly && (
             <>
               <label className="lookup">
                 <Search size={18} />
@@ -318,7 +419,7 @@ export function Desk({
                 <div className="pair">
                   <b>{p.name}</b>
                   <strong>{money(l.price * n)}</strong>
-                  {!review && (
+                  {!review && !metadataOnly && (
                     <button
                       aria-label={"Quitar " + p.name}
                       onClick={() =>
@@ -329,7 +430,7 @@ export function Desk({
                     </button>
                   )}
                 </div>
-                {review ? (
+                {review || metadataOnly ? (
                   <p>
                     {n} × {money(l.price)}{" "}
                     {+discount > 0 &&
@@ -337,6 +438,48 @@ export function Desk({
                   </p>
                 ) : (
                   <>
+                    {original && (
+                      <label className="field">
+                        Cambiar producto
+                        <select
+                          value={p.id}
+                          onChange={(e) => {
+                            const replacement = products.find(
+                              (x) => x.id === e.target.value,
+                            );
+                            if (replacement)
+                              setRows(
+                                rows.map((row, j) =>
+                                  j === i
+                                    ? {
+                                        ...row,
+                                        p: replacement,
+                                        price: String(
+                                          replacement.price ||
+                                            priceRule(replacement.cost, s)
+                                              .target,
+                                        ),
+                                        discount: "",
+                                      }
+                                    : row,
+                                ),
+                              );
+                          }}
+                        >
+                          <option value={p.id}>{p.name}</option>
+                          {products
+                            .filter(
+                              (x) => !rows.some((row) => row.p.id === x.id),
+                            )
+                            .map((x) => (
+                              <option key={x.id} value={x.id}>
+                                {x.name} · {stock(x)} disp. ·{" "}
+                                {money(x.price || priceRule(x.cost, s).target)}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                    )}
                     <div className="rowFields">
                       <div className="field">
                         Cantidad
@@ -428,6 +571,13 @@ export function Desk({
                 {credit && due && " · Vence " + due}
               </p>
               <p>{notes}</p>
+              {memo && <p>Nota interna · {memo}</p>}
+              {original && customer !== original.customer && (
+                <p className="warn">
+                  Cliente anterior · {buyer(data, original)}. El documento y sus
+                  abonos quedarán a nombre de {who}.
+                </p>
+              )}
               {exception && reason.trim() && (
                 <p className="warn">Motivo de la rebaja · {reason}</p>
               )}
@@ -474,12 +624,13 @@ export function Desk({
                 Fecha
                 <input
                   type="date"
+                  disabled={!!original}
                   max={today()}
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
                 />
               </label>
-              {real && (
+              {real && !metadataOnly && (
                 <>
                   <label className="check">
                     <input
@@ -529,11 +680,19 @@ export function Desk({
                 </>
               )}
               <label className="field">
-                Nota del comprobante
+                Nota visible en el comprobante
                 <input
                   value={notes}
                   onChange={(e) => note(e.target.value)}
                   placeholder="Opcional"
+                />
+              </label>
+              <label className="field">
+                Nota interna · no se imprime
+                <textarea
+                  value={memo}
+                  onChange={(e) => setMemo(e.target.value)}
+                  placeholder="Persona que recoge, apodo o referencia para buscar"
                 />
               </label>
             </>
@@ -547,6 +706,28 @@ export function Desk({
           <div className="pair due">
             Total <strong>{money(total)}</strong>
           </div>
+          {original && (
+            <>
+              <div className="pair">
+                Total anterior <b>{money(original.total)}</b>
+              </div>
+              {(!real || credit) && (
+                <>
+                  <div className="pair">
+                    Abonos conservados <b>{money(deposits)}</b>
+                  </div>
+                  <div className="pair">
+                    Saldo pendiente <b>{money(total - deposits)}</b>
+                  </div>
+                </>
+              )}
+              <p>
+                {metadataOnly
+                  ? "Los importes y productos de la venta se conservan."
+                  : "Al guardar se actualizarán las reservas de esta cotización."}
+              </p>
+            </>
+          )}
           {bill && (
             <>
               {review ? (
@@ -579,7 +760,7 @@ export function Desk({
               {gross(total, cost).toFixed(1)}%
             </p>
           </details>
-          {review && real && (
+          {review && real && !metadataOnly && (
             <p>Se descontarán {units} unidades del inventario.</p>
           )}
         </aside>
@@ -607,9 +788,11 @@ export function Desk({
         >
           {review ? <Check size={16} /> : <ArrowRight size={16} />}
           {review
-            ? real
-              ? "Confirmar venta"
-              : "Guardar y reservar"
+            ? original
+              ? "Guardar cambios"
+              : real
+                ? "Confirmar venta"
+                : "Guardar y reservar"
             : "Revisar"}{" "}
           · {money(total)}
         </button>
@@ -639,6 +822,9 @@ export function Records({
           buyer(data, x),
           x.number,
           x.method,
+          x.notes,
+          x.internalNote,
+          data.contacts.find((c) => c.id === x.customer)?.phone,
           ...x.lines.map((l) => l.name),
         ].join(" "),
       ).includes(normalize(q)),
@@ -649,7 +835,7 @@ export function Records({
         <label className="field">
           Buscar documento
           <input
-            placeholder="Número, cliente o producto"
+            placeholder="Cliente, celular, nota, número o producto"
             value={q}
             onChange={(e) => search(e.target.value)}
           />
@@ -691,6 +877,7 @@ export function Records({
           </span>
           <span>
             {buyer(data, x)}
+            {x.internalNote && <small>Nota interna · {x.internalNote}</small>}
             <small>
               {x.lines.map((l) => l.qty + " × " + l.name).join(" · ")}
             </small>

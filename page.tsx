@@ -32,7 +32,7 @@ function csv(headers:string[],rows:(string|number)[][]){return [headers,...rows]
 export default function ERP(){
  const [data,setData]=useState<State>(empty),[revision,setRevision]=useState(0),[ready,setReady]=useState(false),[error,setError]=useState(""),[saving,setSaving]=useState(false),[user,setUser]=useState(""),[page,setPage]=useState<Page>("Inicio"),[menu,setMenu]=useState(false),[search,setSearch]=useState(""),[notice,setNotice]=useState(""),[modal,setModal]=useState<"product"|"purchaseProduct"|"purchase"|"contact"|"transaction"|"movement"|"sale"|"receipt"|null>(null);
  const [product,setProduct]=useState<Product>(productBlank),[purchase,setPurchase]=useState<Purchase>(purchaseBlank(1)),[contact,setContact]=useState<Contact>({id:"",type:"Cliente",name:"",document:"",phone:"",email:"",address:"",notes:""}),[trans,setTrans]=useState<Transaction>({id:"",date:today(),type:"Egreso",category:"",description:"",amount:0,method:"Efectivo"}),[mv,setMv]=useState({productId:"",kind:"Entrada",qty:1,note:""}),[receipt,setReceipt]=useState<Sale|null>(null),[settings,setSettings]=useState(empty.settings);
- const [saleType,setSaleType]=useState<Sale["type"]>("Venta"),[photoBusy,setPhotoBusy]=useState(false),[calcCost,setCalcCost]=useState(57000);
+ const [editing,setEditing]=useState<Sale|undefined>(),[saleType,setSaleType]=useState<Sale["type"]>("Venta"),[photoBusy,setPhotoBusy]=useState(false),[calcCost,setCalcCost]=useState(57000);
  const busy=useRef(false);
  const [lag,setLag]=useState<string|false>(false),retryCloud=useRef<()=>void>(()=>{})
  useEffect(()=>{
@@ -84,7 +84,7 @@ export default function ERP(){
  }
  function openContact(type:"Cliente"|"Proveedor",c?:Contact){setContact(c?{...c}:{id:uid(),type,name:"",document:"",phone:"",email:"",address:"",notes:""});setModal("contact")}
  async function saveContact(){if(!contact.name.trim())return setNotice("Escribe el nombre.");if(await save({...data,contacts:data.contacts.some(c=>c.id===contact.id)?data.contacts.map(c=>c.id===contact.id?contact:c):[contact,...data.contacts]},"Contacto actualizado: "+contact.name))setModal(null)}
- function openSale(type:Sale["type"]="Venta"){setSaleType(type);setError("");setModal("sale")}
+ function openSale(type:Sale["type"]="Venta",existing?:Sale){setEditing(existing);setSaleType(type);setError("");setModal("sale")}
  function viewSale(x:Sale){setReceipt(x);setModal("receipt")}
  async function annul(x:Sale){
   if(saving||!data.sales.some(v=>v.id===x.id&&v.status==="Confirmada"))return
@@ -136,8 +136,8 @@ export default function ERP(){
  {modal==="contact"&&<Modal title={(data.contacts.some(c=>c.id===contact.id)?"Editar ":"Nuevo ")+contact.type.toLowerCase()} onClose={()=>setModal(null)}><div className="modalBody"><div className="formGrid"><Field label="Nombre o razón social *"><input value={contact.name} onChange={e=>setContact({...contact,name:e.target.value})}/></Field><Field label="Documento / NIT"><input value={contact.document} onChange={e=>setContact({...contact,document:e.target.value})}/></Field><Field label="Teléfono"><input value={contact.phone} onChange={e=>setContact({...contact,phone:e.target.value})}/></Field><Field label="Correo"><input value={contact.email} onChange={e=>setContact({...contact,email:e.target.value})}/></Field><Field label="Dirección"><input value={contact.address} onChange={e=>setContact({...contact,address:e.target.value})}/></Field></div><Field label="Notas"><textarea value={contact.notes} onChange={e=>setContact({...contact,notes:e.target.value})}/></Field></div><footer><Button kind="secondary" onClick={()=>setModal(null)}>Cancelar</Button><Button disabled={saving||!ready} onClick={saveContact}>Guardar contacto</Button></footer></Modal>}
  {modal==="transaction"&&<Modal title="Registrar movimiento financiero" onClose={()=>setModal(null)}><div className="modalBody"><div className="formGrid"><Field label="Tipo"><select value={trans.loan?"Préstamo recibido":trans.type} onChange={e=>{const loan=e.target.value==="Préstamo recibido";setTrans({...trans,type:e.target.value==="Egreso"?"Egreso":"Ingreso",loan,category:loan?"Préstamo":trans.loan?"":trans.category,method:"Efectivo"})}}><option>Ingreso</option><option>Egreso</option><option>Préstamo recibido</option></select></Field><Field label="Fecha"><input type="date" value={trans.date} onChange={e=>setTrans({...trans,date:e.target.value})}/></Field><Field label="Categoría"><input value={trans.category} onChange={e=>setTrans({...trans,category:e.target.value})}/></Field><Field label="Valor (COP)"><Num value={trans.amount} onChange={n=>setTrans({...trans,amount:n})}/></Field><Field label="Medio de pago"><select value={trans.method} onChange={e=>setTrans({...trans,method:e.target.value})}>{methods.filter(m=>!trans.loan||m!=="Crédito").map(m=><option key={m}>{m}</option>)}</select></Field>{(trans.loan||trans.method==="Crédito")&&<Field label="Vencimiento opcional"><input type="date" min={trans.date} value={trans.due||""} onChange={e=>setTrans({...trans,due:e.target.value})}/></Field>}</div>{trans.loan&&<p>Registra el dinero que recibiste prestado. Si debes directamente al proveedor, usa Crédito en la compra en lugar de registrar un préstamo.</p>}<Field label={trans.loan?"Quién te prestó y concepto":"Concepto"}><textarea value={trans.description} onChange={e=>setTrans({...trans,description:e.target.value})}/></Field></div><footer><Button kind="secondary" onClick={()=>setModal(null)}>Cancelar</Button><Button disabled={saving||!ready} onClick={async()=>{if(trans.date>today()||((trans.loan||trans.method==="Crédito")&&trans.due&&trans.due<trans.date))return setNotice("Revisa la fecha y el vencimiento.");if(!trans.description.trim()||!trans.category.trim()||!trans.date||!(trans.amount>0))return setNotice("Completa los datos y un valor positivo.");if(await save({...data,transactions:[trans,...data.transactions]},"Movimiento financiero: "+trans.description))setModal(null)}}>Guardar movimiento</Button></footer></Modal>}
  {modal==="movement"&&<Modal title="Ajuste de inventario" onClose={()=>setModal(null)}><div className="modalBody"><Field label="Producto"><select value={mv.productId} onChange={e=>setMv({...mv,productId:e.target.value})}><option value="">Seleccionar</option>{data.products.map(p=><option key={p.id} value={p.id}>{p.name} · libre {info(p).free} · manual {p.reserved} · cotizado {info(p).quoted}</option>)}</select></Field><div className="formGrid"><Field label="Movimiento"><select value={mv.kind} onChange={e=>setMv({...mv,kind:e.target.value})}>{["Entrada","Salida","Reservar","Liberar reserva","Tester","Dañado","Devolución"].map(x=><option key={x}>{x}</option>)}</select></Field><Field label="Unidades"><Num min={1} value={mv.qty} onChange={n=>setMv({...mv,qty:n})}/></Field></div><Field label="Motivo del ajuste *"><textarea value={mv.note} onChange={e=>setMv({...mv,note:e.target.value})}/></Field></div><footer><Button kind="secondary" onClick={()=>setModal(null)}>Cancelar</Button><Button disabled={saving||!ready} onClick={saveMovement}>Confirmar ajuste</Button></footer></Modal>}
- {modal==="sale"&&<Desk type={saleType} data={data} methods={methods} saving={saving} error={error} Modal={Modal} Photo={Photo} close={()=>setModal(null)} view={viewSale} save={save}/>}
- {modal==="receipt"&&receipt&&<PaymentDocument data={data} doc={receipt} save={save} close={()=>setModal(null)} busy={saving} error={error} cancel={annul} view={viewSale}/>}
+ {modal==="sale"&&<Desk original={editing} type={saleType} data={data} methods={methods} saving={saving} error={error} Modal={Modal} Photo={Photo} close={()=>editing?viewSale(editing):setModal(null)} view={viewSale} save={save}/>}
+ {modal==="receipt"&&receipt&&<PaymentDocument edit={(x:Sale)=>openSale(x.type,x)} data={data} doc={receipt} save={save} close={()=>setModal(null)} busy={saving} error={error} cancel={annul} view={viewSale}/>}
  </div>
 }
 const paymentTotal=paid,businessDate=today
@@ -293,6 +293,7 @@ function Collections({ data, view }) {
   );
 }
 function PaymentDocument({
+  edit,
   data,
   doc: inputDoc,
   save,
@@ -631,6 +632,7 @@ function PaymentDocument({
         "div",
         { className: "hide9" },
         error && h("p", { role: "alert" }, error),
+        !receipt && !mode && doc.internalNote && h("p",{className:"muted"},"Nota interna · "+doc.internalNote),
         !receipt &&
           !mode &&
           history.map((p) =>
@@ -725,6 +727,7 @@ function PaymentDocument({
           ? btn("Volver al documento", () => select(""))
           : active &&
             btn("Anular documento", () => cancel(doc), tracked && paid > 0),
+      !mode && !receipt && active && btn(quote?"Editar cotización":"Editar cliente y notas",()=>edit(doc)),
       !mode && btn("Imprimir / PDF", () => window.print()),
       !receipt &&
         !mode &&
