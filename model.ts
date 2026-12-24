@@ -29,5 +29,27 @@ export function allocate(p:Purchase){
 export const productBlank=():Product=>({id:uid(),name:"",sku:"",barcode:"",brand:"",category:"",description:"",size:"",photo:"",cost:0,price:0,stock:0,reserved:0,testers:0,damaged:0,minStock:2,active:true});
 export const purchaseBlank=(n:number):Purchase=>({id:uid(),number:"OC-"+String(n).padStart(4,"0"),date:today(),supplier:"",status:"Pendiente",lines:[],expenses:[],allocation:"unit",notes:""});
 
-export type Payment={id:string;source:string;date:string;amount:number;method:string;note:string;voided?:string}
+export type Payment={advance?:boolean;balanceAfter?:number;id:string;source:string;date:string;amount:number;method:string;note:string;voided?:string}
 export const paid=(data:State,id:string)=>sum((data.payments||[]).filter(p=>p.source===id&&!p.voided).map(p=>p.amount))
+
+// Las reservas manuales son independientes. Una cotización deja de apartar
+// unidades en cuanto cambia a venta o se anula, incluso en datos anteriores.
+export function reservations(data:State, except?:string) {
+ const held=new Map<string,{doc:Sale;qty:number}[]>()
+ for(const doc of data.sales){
+  if(doc.id===except||doc.type!=="Cotización"||doc.status!=="Confirmada")continue
+  for(const l of doc.lines){
+   const list=held.get(l.productId)??[]
+   list.push({doc,qty:l.qty})
+   held.set(l.productId,list)
+  }
+ }
+ return (p:Product)=>{
+  const quotes=held.get(p.id)??[],quoted=sum(quotes.map(x=>x.qty))
+  const demand=p.reserved+quoted
+  const reserved=Math.min(p.stock,demand), free=p.stock-reserved
+  const shortage=demand-reserved
+  const label=shortage?"Revisar":!p.stock?"Agotado":!free?"Reservado":!p.active?"Inactivo":reserved?"Parcial":"Disponible"
+  return {quotes,quoted,reserved,free,shortage,label}
+ }
+}

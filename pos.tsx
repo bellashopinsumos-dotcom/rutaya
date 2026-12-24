@@ -34,13 +34,13 @@ type Props = {
   Modal: React.ElementType;
   Photo: React.ElementType;
 };
-const normalize = (s: string) =>
+export const normalize = (s: string) =>
   s
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .trim();
-const stock = (p: Product) => p.stock - p.reserved;
+import { reservations, paid } from "./model";
 export const buyer = (data: State, x: Sale) =>
   x.buyer ||
   data.contacts.find((c) => c.id === x.customer)?.name ||
@@ -57,6 +57,8 @@ export function Desk({
   Modal,
   Photo,
 }: Props) {
+  const info = reservations(data),
+    stock = (p: Product) => info(p).free;
   const [rows, setRows] = useState<Row[]>([]),
     [q, search] = useState(""),
     [date, setDate] = useState(today),
@@ -76,6 +78,7 @@ export function Desk({
   const products = data.products.filter(
     (p) =>
       p.active &&
+      stock(p) > 0 &&
       normalize([p.name, p.brand, p.size, p.sku, p.barcode].join(" ")).includes(
         normalize(q),
       ),
@@ -117,7 +120,7 @@ export function Desk({
     (l, i) =>
       !Number.isSafeInteger(l.qty) ||
       l.qty < 1 ||
-      (real && l.qty > stock(rows[i].p)) ||
+      l.qty > stock(rows[i].p) ||
       !Number.isSafeInteger(l.base) ||
       !Number.isSafeInteger(l.price) ||
       l.price <= 0 ||
@@ -192,19 +195,17 @@ export function Desk({
           qty.has(p.id) ? { ...p, stock: p.stock - qty.get(p.id)! } : p,
         )
       : data.products;
-    const movements = real
-      ? [
-          ...lines.map((l) => ({
-            id: uid(),
-            date,
-            productId: l.productId,
-            kind: "Venta",
-            qty: -l.qty,
-            note: number,
-          })),
-          ...data.movements,
-        ]
-      : data.movements;
+    const movements = [
+      ...lines.map((l) => ({
+        id: uid(),
+        date,
+        productId: l.productId,
+        kind: real ? "Venta" : "Reserva por cotización",
+        qty: real ? -l.qty : l.qty,
+        note: number,
+      })),
+      ...data.movements,
+    ];
     if (
       await save(
         {
@@ -235,7 +236,7 @@ export function Desk({
           ? "Revisar " + type.toLowerCase()
           : real
             ? "Nueva venta"
-            : "Nueva cotización"
+            : "Nueva cotización · Reserva de inventario"
       }
       onClose={() => {
         if (
@@ -271,7 +272,7 @@ export function Desk({
                   return (
                     <button
                       key={p.id}
-                      disabled={real && stock(p) <= n}
+                      disabled={stock(p) <= n}
                       onClick={() => add(p)}
                     >
                       <Photo src={p.photo} />
@@ -356,7 +357,7 @@ export function Desk({
                           />
                           <button
                             aria-label="Sumar"
-                            disabled={real && n >= stock(p)}
+                            disabled={n >= stock(p)}
                             onClick={() => add(p)}
                           >
                             <Plus size={15} />
@@ -423,7 +424,7 @@ export function Desk({
           {review ? (
             <>
               <p>
-                {date} · {real ? method : "Sin movimiento de inventario"}
+                {date} · {real ? method : "Se reservarán las unidades"}
                 {credit && due && " · Vence " + due}
               </p>
               <p>{notes}</p>
@@ -608,7 +609,7 @@ export function Desk({
           {review
             ? real
               ? "Confirmar venta"
-              : "Guardar cotización"
+              : "Guardar y reservar"
             : "Revisar"}{" "}
           · {money(total)}
         </button>
@@ -682,7 +683,10 @@ export function Records({
               {x.number} · {x.type}
             </b>
             <small>
-              {x.date} · {x.status}
+              {x.date} ·{" "}
+              {x.type === "Cotización" && x.status === "Confirmada"
+                ? "Reserva activa"
+                : x.status}
             </small>
           </span>
           <span>
@@ -693,7 +697,17 @@ export function Records({
           </span>
           <span>
             <strong>{money(x.total)}</strong>
-            <small>{x.type === "Venta" ? x.method : "Cotización"}</small>
+            <small>
+              {x.status === "Confirmada" &&
+              (x.type !== "Venta" || x.method === "Crédito") &&
+              paid(data, x.id)
+                ? paid(data, x.id) === x.total
+                  ? "Pagado"
+                  : "Saldo " + money(x.total - paid(data, x.id))
+                : x.type === "Venta"
+                  ? x.method
+                  : "Cotización"}
+            </small>
           </span>
           <ArrowRight size={17} />
         </button>

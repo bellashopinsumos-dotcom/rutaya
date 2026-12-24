@@ -33,6 +33,16 @@ export function ledger(data: State) {
     if (e.method === "Crédito" || e.loan) accounts.push(e);
     else flows.push(e);
   }
+  for (const doc of data.sales)
+    if (doc.type === "Cotización" && doc.status === "Confirmada")
+      for (const p of data.payments || [])
+        if (p.source === doc.id && !p.voided)
+          flows.push({
+            ...p,
+            incoming: true,
+            category: "Anticipo",
+            label: doc.number + " · " + buyer(data, doc),
+          });
   for (const x of data.sales)
     if (x.type === "Venta" && x.status === "Confirmada")
       push({
@@ -175,6 +185,7 @@ export function Finance({ data, save, methods, saving, Modal, error }: Props) {
     const p: Payment = {
       id: uid(),
       source: bill.id,
+      balanceAfter: bill.balance - Number(amount),
       date,
       amount: +amount,
       method,

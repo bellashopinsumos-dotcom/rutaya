@@ -2,9 +2,10 @@
 import {Link} from "./Link"
 import {linked,changes} from "./storage"
 import {Backup} from "./backup"
-import {Desk,Records,buyer} from "./pos";
+import {Desk,Records,buyer,normalize} from "./pos";
 import {Finance} from "./finance";
-import {paid} from "./model";
+import {Inventory} from "./Inventory"
+import {reservations,paid} from "./model";
 import React,{useEffect,useState,useRef} from "react";
 import {LayoutDashboard,Package,ShoppingCart,Boxes,ReceiptText,Wallet,Users,Truck,ChartNoAxesCombined,Settings,Plus,Search,Menu,X,ChevronRight,ImagePlus,ArrowUpRight,CheckCircle2,AlertTriangle,Download,Printer,Trash2,Edit3,RefreshCcw,FileText,Calculator,History,Warehouse,Store,PanelLeftClose,LockKeyhole,Banknote,Calendar,Camera,Tag,Barcode,Percent,ClipboardList} from "lucide-react";
 import {State,Product,Purchase,Sale,Contact,Transaction,Movement,empty,uid,today,money,sum,gross,priceRule,allocate,productBlank,purchaseBlank} from "./model";
@@ -32,7 +33,7 @@ export default function ERP(){
  const [product,setProduct]=useState<Product>(productBlank),[purchase,setPurchase]=useState<Purchase>(purchaseBlank(1)),[contact,setContact]=useState<Contact>({id:"",type:"Cliente",name:"",document:"",phone:"",email:"",address:"",notes:""}),[trans,setTrans]=useState<Transaction>({id:"",date:today(),type:"Egreso",category:"",description:"",amount:0,method:"Efectivo"}),[mv,setMv]=useState({productId:"",kind:"Entrada",qty:1,note:""}),[receipt,setReceipt]=useState<Sale|null>(null),[settings,setSettings]=useState(empty.settings);
  const [saleType,setSaleType]=useState<Sale["type"]>("Venta"),[photoBusy,setPhotoBusy]=useState(false),[calcCost,setCalcCost]=useState(57000);
  const busy=useRef(false);
- const [lag,setLag]=useState(false)
+ const [lag,setLag]=useState<string|false>(false),retryCloud=useRef<()=>void>(()=>{})
  useEffect(()=>{
   if(!ready||saving||modal||page==="Configuración"||!linked())return
   let stop=false,checking=false
@@ -44,9 +45,9 @@ export default function ERP(){
     if(stop||busy.current||document.querySelector('[role="dialog"]'))return
     setLag(false)
     if(r?.state&&r.revision>revision){setData(r.state);setRevision(r.revision);setSettings(r.state.settings);setNotice("Datos actualizados desde la nube")}
-   }catch{if(!stop)setLag(true)}finally{checking=false}
+   }catch(err:any){if(!stop)setLag(err.message||"Error de conexión")}finally{checking=false}
   }
-  const timer=setInterval(refresh,15000)
+  retryCloud.current=refresh;const timer=setInterval(refresh,15000)
   window.addEventListener("focus",refresh)
   document.addEventListener("visibilitychange",refresh)
   return ()=>{stop=true;clearInterval(timer);window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",refresh)}
@@ -67,7 +68,8 @@ export default function ERP(){
   next={...next,audit:[{date:new Date().toISOString(),event},...next.audit]};
   try{const b=await write(next,revision);setData(next);setRevision(b.revision);setLag(false);setNotice("Cambios guardados correctamente");return true}catch(e:any){setError(e.message);return false}finally{setSaving(false);busy.current=false}
  }
- const s=data.settings,active=data.products.filter(p=>p.active),sold=data.sales.filter(x=>x.status==="Confirmada"&&x.type==="Venta"),todaySales=sold.filter(x=>x.date===today()),salesTotal=sum(sold.map(x=>x.total)),profits=sum(sold.map(x=>x.total-x.cost)),inventory=sum(data.products.map(p=>p.stock*p.cost)),available=sum(active.map(p=>Math.max(0,p.stock-p.reserved))),pending=data.purchases.filter(p=>!["Recibido","Cancelado"].includes(p.status)),receivedTotal=sum(data.purchases.filter(p=>p.status==="Recibido").map(p=>allocate(p).total)),low=active.filter(p=>p.stock-p.reserved<=p.minStock);
+ const info=reservations(data)
+ const s=data.settings,active=data.products.filter(p=>p.active),sold=data.sales.filter(x=>x.status==="Confirmada"&&x.type==="Venta"),todaySales=sold.filter(x=>x.date===today()),salesTotal=sum(sold.map(x=>x.total)),profits=sum(sold.map(x=>x.total-x.cost)),inventory=sum(data.products.map(p=>p.stock*p.cost)),available=sum(active.map(p=>Math.max(0,info(p).free))),pending=data.purchases.filter(p=>!["Recibido","Cancelado"].includes(p.status)),receivedTotal=sum(data.purchases.filter(p=>p.status==="Recibido").map(p=>allocate(p).total)),low=active.filter(p=>info(p).free<=p.minStock);
  const filtered=(p:Product)=>[p.name,p.sku,p.brand,p.category,p.barcode].some(v=>v.toLowerCase().includes(search.toLowerCase()));
  const getProduct=(id:string)=>data.products.find(p=>p.id===id);
  function editProduct(p?:Product){setProduct(p?{...p}:productBlank());setModal("product")}
@@ -88,14 +90,14 @@ export default function ERP(){
   if(paid(data,x.id)>0){window.alert("Anula primero los cobros de este documento en Finanzas.");return}
   const real=x.type==="Venta"
   const reason=window.prompt("Motivo de anulación de "+x.number)?.trim()
-  if(!reason||!window.confirm("¿Anular "+x.number+" por "+money(x.total)+"? "+(real?"Se devolverán las unidades al inventario.":"")))return
+  if(!reason||!window.confirm("¿Anular "+x.number+" por "+money(x.total)+"? "+(real?"Se devolverán las unidades al inventario.":"Se liberará la reserva de esta cotización.")))return
   const reversed:Sale={...x,status:"Anulada",voidReason:reason}
   const products=real?data.products.map(p=>({...p,stock:p.stock+sum(x.lines.filter(l=>l.productId===p.id).map(l=>l.qty))})):data.products
-  const movements=real?[...x.lines.map(l=>({id:uid(),date:today(),kind:"Anulación",qty:l.qty,productId:l.productId,note:x.number+" · "+reason})),...data.movements]:data.movements
+  const movements=real?[...x.lines.map(l=>({id:uid(),date:today(),kind:"Anulación",qty:l.qty,productId:l.productId,note:x.number+" · "+reason})),...data.movements]:[...x.lines.map(l=>({id:uid(),date:today(),productId:l.productId,kind:"Liberación de cotización",qty:l.qty,note:x.number+" · "+reason})),...data.movements]
   if(await save({...data,products,movements,sales:data.sales.map(v=>v.id===x.id?reversed:v)},"Anulación "+x.number+" · "+reason))setReceipt(reversed)
  }
- async function saveMovement(){const p=getProduct(mv.productId);if(!p||!Number.isInteger(mv.qty)||mv.qty<=0||!mv.note.trim())return setNotice("Completa producto, cantidad y motivo.");let updated={...p},signed=mv.qty;switch(mv.kind){case "Entrada":updated.stock+=mv.qty;break;case "Salida":updated.stock-=mv.qty;signed=-mv.qty;break;case "Reservar":updated.reserved+=mv.qty;break;case "Liberar reserva":updated.reserved-=mv.qty;signed=-mv.qty;break;case "Tester":updated.stock-=mv.qty;updated.testers+=mv.qty;signed=-mv.qty;break;case "Dañado":updated.stock-=mv.qty;updated.damaged+=mv.qty;signed=-mv.qty;break;case "Devolución":updated.stock+=mv.qty;break}if(updated.stock<0||updated.reserved<0||updated.reserved>updated.stock)return setNotice("No hay suficientes unidades disponibles.");if(await save({...data,products:data.products.map(x=>x.id===p.id?updated:x),movements:[{id:uid(),date:today(),productId:p.id,kind:mv.kind,qty:signed,note:mv.note},...data.movements]},mv.kind+" de inventario: "+p.name))setModal(null)}
- function exportProducts(){download("inventario.csv","\ufeff"+csv(["Referencia","Nombre","Marca","Categoría","Cantidad","Reservado","Costo real","Precio","Margen %"],data.products.map(p=>[p.sku,p.name,p.brand,p.category,p.stock,p.reserved,p.cost.toFixed(2),p.price,gross(p.price,p.cost).toFixed(2)])),"text/csv;charset=utf-8")}
+ async function saveMovement(){const p=getProduct(mv.productId);if(!p||!Number.isInteger(mv.qty)||mv.qty<=0||!mv.note.trim())return setNotice("Completa producto, cantidad y motivo.");let updated={...p},signed=mv.qty;if(["Salida","Reservar","Tester","Dañado"].includes(mv.kind)&&mv.qty>info(p).free)return setNotice("No hay suficientes unidades libres. Revisa las reservas.");switch(mv.kind){case "Entrada":updated.stock+=mv.qty;break;case "Salida":updated.stock-=mv.qty;signed=-mv.qty;break;case "Reservar":updated.reserved+=mv.qty;break;case "Liberar reserva":updated.reserved-=mv.qty;signed=-mv.qty;break;case "Tester":updated.stock-=mv.qty;updated.testers+=mv.qty;signed=-mv.qty;break;case "Dañado":updated.stock-=mv.qty;updated.damaged+=mv.qty;signed=-mv.qty;break;case "Devolución":updated.stock+=mv.qty;break}if(updated.stock<0||updated.reserved<0||updated.reserved>updated.stock)return setNotice("No hay suficientes unidades disponibles.");if(await save({...data,products:data.products.map(x=>x.id===p.id?updated:x),movements:[{id:uid(),date:today(),productId:p.id,kind:mv.kind,qty:signed,note:mv.note},...data.movements]},mv.kind+" de inventario: "+p.name))setModal(null)}
+ function exportProducts(){download("inventario.csv","\ufeff"+csv(["Referencia","Nombre","Marca","Categoría","Disponible","Reservado","Físico total","Reserva manual","Cotizado","Faltante","Costo real","Precio","Margen %"],data.products.map(p=>[p.sku,p.name,p.brand,p.category,p.active?info(p).free:0,info(p).reserved,p.stock,p.reserved,info(p).quoted,info(p).shortage,p.cost.toFixed(2),p.price,gross(p.price,p.cost).toFixed(2)])),"text/csv;charset=utf-8")}
  const allocation=allocate(purchase),rule=priceRule(calcCost,s),prodRule=priceRule(product.cost,s);
  const readOnly=data.purchases.some(p=>p.id===purchase.id&&p.status==="Recibido");
 
@@ -105,17 +107,17 @@ export default function ERP(){
  <div className="main"><header className="topbar"><div className="crumb"><button className="iconbtn menuButton" onClick={()=>setMenu(!menu)}><Menu/></button><span>Mi empresa</span><ChevronRight size={16}/><b>{page}</b></div><div className="topRight">{page==="Inicio"&&!linked()&&<Backup data={data} revision={revision} Modal={Modal} load={load} disabled={!ready||saving} download={download}/>}<span className="sync"><span className={ready?"live":"offline"}/>{saving?"Guardando…":ready?linked()?lag?"Sin conexión":"Nube privada":"Guardado local":"Cargando"}</span><button className="iconbtn" title="Recargar datos" onClick={load} disabled={saving}><RefreshCcw size={18}/></button></div></header>
  <main className="content">
  {page==="Inicio"&&<div className="actions">{linked()&&<small>{lag?"No se pudo actualizar. Revisa la conexión.":"Nube privada · Sincronización activa"}</small>}<Link data={data} revision={revision} Modal={Modal} load={load} disabled={!ready||saving}/></div>}
- {lag&&<div className="error">No se pudo actualizar la nube. Los datos visibles pueden estar desactualizados.</div>}
+ {lag&&<div className="error">Datos posiblemente desactualizados. {lag} Verifica el historial antes de repetir un abono. <Button kind="secondary" disabled={saving||!!modal||page==="Configuración"} onClick={()=>retryCloud.current()}>Reintentar</Button></div>}
  {error&&<div className="error"><AlertTriangle size={18}/>{error} <button onClick={load}>Reintentar</button></div>}
  {!ready&&!error&&<div className="loading">Cargando tus datos guardados…</div>}
  {page==="Inicio"&&<><Heading title="Resumen de tu negocio" subtitle="Controla las operaciones y la rentabilidad desde un solo lugar." action={<Button onClick={()=>openSale()}><Plus size={18}/> Nueva venta</Button>}/><div className="statGrid"><Stat icon={Store} title="Ventas de hoy" value={money(sum(todaySales.map(v=>v.total)))} sub={todaySales.length+" ventas confirmadas"}/><Stat icon={ChartNoAxesCombined} title="Utilidad bruta acumulada" value={money(profits)} sub="Ventas menos costo de mercancía"/><Stat icon={Package} title="Valor de inventario" value={money(inventory)} sub={available+" unidades disponibles"}/><Stat icon={Truck} title="Pedidos pendientes" value={money(sum(pending.map(p=>allocate(p).total)))} sub={pending.length+" órdenes abiertas"}/></div>
  <div className="dashGrid"><section className="panel"><div className="panelTitle"><div><h2>Actividad de ventas</h2><p>Últimos siete días</p></div><button className="textBtn" onClick={()=>go("Reportes")}>Ver reportes <ChevronRight size={15}/></button></div><div className="barChart">{Array.from({length:7},(_,i)=>{const d=new Date(Date.now()-(6-i)*86400000),label=new Intl.DateTimeFormat("es-CO",{weekday:"short",timeZone:"America/Bogota"}).format(d),iso=new Intl.DateTimeFormat("en-CA",{timeZone:"America/Bogota",year:"numeric",month:"2-digit",day:"2-digit"}).format(d),value=sum(sold.filter(t=>t.date===iso).map(t=>t.total)),max=Math.max(1,...sold.map(t=>t.total),value);return <div className="barCol" key={iso}><div className="barTrack"><div style={{height:Math.max(3,Math.min(100,value/max*100))+"%"}} title={money(value)}/></div><span>{label}</span></div>})}</div><div className="chartCaption"><span className="dot"/> Ventas · COP</div></section>
  <section className="panel"><div className="panelTitle"><div><h2>Accesos rápidos</h2><p>Gestiona el trabajo diario</p></div></div><div className="quick">{[[Package,"Nuevo producto",()=>editProduct()],[Truck,"Crear pedido",()=>openPurchase()],[Calculator,"Calcular precio",()=>go("Configuración")],[Warehouse,"Ajustar inventario",()=>{setMv({productId:"",kind:"Entrada",qty:1,note:""});setModal("movement")}]].map(([Icon,title,fn]:any)=><button key={title} onClick={fn}><span className="quickIcon"><Icon size={20}/></span><strong>{title}</strong><ChevronRight size={16}/></button>)}</div></section></div>
- <div className="dashGrid"><section className="panel"><div className="panelTitle"><h2>Últimos pedidos</h2><button className="textBtn" onClick={()=>go("Compras")}>Ver pedidos</button></div>{data.purchases.length?<Table headers={["Orden","Estado","Total"]} rows={data.purchases.slice(0,4).map(p=>[<button className="textBtn" onClick={()=>openPurchase(p)}>{p.number}</button>,<Status value={p.status}/>,money(allocate(p).total)])}/>:<Empty icon={Truck} title="No hay pedidos registrados" desc="Crea una orden para registrar mercancía y gastos de transporte." action={<Button kind="secondary" onClick={()=>openPurchase()}>Crear pedido</Button>}/>}</section><section className="panel"><div className="panelTitle"><h2>Alertas de inventario</h2><button className="textBtn" onClick={()=>go("Inventario")}>Ver inventario</button></div>{low.length?<div className="alertList">{low.slice(0,6).map(p=><div key={p.id}><Photo src={p.photo}/><div><b>{p.name}</b><small>{p.sku}</small></div><Status value={p.stock-p.reserved===0?"Agotado":"Stock bajo"}/></div>)}</div>:<Empty icon={CheckCircle2} title="Sin alertas de stock" desc="Los productos con existencias bajas aparecerán aquí."/>}</section></div></>}
+ <div className="dashGrid"><section className="panel"><div className="panelTitle"><h2>Últimos pedidos</h2><button className="textBtn" onClick={()=>go("Compras")}>Ver pedidos</button></div>{data.purchases.length?<Table headers={["Orden","Estado","Total"]} rows={data.purchases.slice(0,4).map(p=>[<button className="textBtn" onClick={()=>openPurchase(p)}>{p.number}</button>,<Status value={p.status}/>,money(allocate(p).total)])}/>:<Empty icon={Truck} title="No hay pedidos registrados" desc="Crea una orden para registrar mercancía y gastos de transporte." action={<Button kind="secondary" onClick={()=>openPurchase()}>Crear pedido</Button>}/>}</section><section className="panel"><div className="panelTitle"><h2>Alertas de inventario</h2><button className="textBtn" onClick={()=>go("Inventario")}>Ver inventario</button></div>{low.length?<div className="alertList">{low.slice(0,6).map(p=><div key={p.id}><Photo src={p.photo}/><div><b>{p.name}</b><small>{p.sku}</small></div><Status value={info(p).free===0?info(p).label:"Stock bajo"}/></div>)}</div>:<Empty icon={CheckCircle2} title="Sin alertas de stock" desc="Los productos con existencias bajas aparecerán aquí."/>}</section></div></>}
  {page==="Productos"&&<><Heading title="Productos" subtitle="Catálogo, referencias, costos, fotografías y precios de venta." action={<Button onClick={()=>editProduct()}><Plus size={18}/> Nuevo producto</Button>}/><section className="panel"><div className="tools"><div className="search"><Search size={18}/><input placeholder="Buscar por nombre, código o marca…" value={search} onChange={e=>setSearch(e.target.value)}/></div><Button kind="secondary" onClick={exportProducts}><Download size={16}/> Exportar</Button></div>{data.products.filter(filtered).length?<Table headers={["Producto","Referencia","Costo real","Precio venta","Margen bruto","Estado",""]} rows={data.products.filter(filtered).map(p=>[<div className="productCell"><Photo src={p.photo}/><div><b>{p.name}</b><small>{[p.brand,p.category,p.size].filter(Boolean).join(" · ")||"Sin categoría"}</small></div></div>,p.sku,money(p.cost,2),<b>{money(p.price)}</b>,<span className="positive">{gross(p.price,p.cost).toFixed(1)}%</span>,<Status value={p.active?"Activo":"Inactivo"}/>,<button className="iconbtn" onClick={()=>editProduct(p)} title="Editar"><Edit3 size={17}/></button>])}/>:<Empty title="Tu catálogo comienza aquí" desc="Registra tus productos con fotos, códigos, marcas y precios." action={<Button onClick={()=>editProduct()}><Plus size={17}/> Agregar producto</Button>}/>}</section></>}
  {page==="Compras"&&<><Heading title="Compras y pedidos" subtitle="Registra órdenes, gastos separados, costos de importación y recepción de mercancía." action={<Button onClick={()=>openPurchase()}><Plus size={18}/> Nuevo pedido</Button>}/><div className="statGrid three"><Stat icon={ClipboardList} title="Órdenes abiertas" value={String(pending.length)} sub="Pendientes o en tránsito"/><Stat icon={Truck} title="Pedidos por recibir" value={money(sum(pending.map(p=>allocate(p).total)))} sub="Mercancía y gastos registrados"/><Stat icon={CheckCircle2} title="Compras recibidas" value={money(receivedTotal)} sub="Costo total de recepción"/></div><section className="panel">{data.purchases.length?<Table headers={["Orden","Fecha","Proveedor","Unidades","Mercancía","Gastos","Costo total","Estado",""]} rows={data.purchases.map(p=>{const a=allocate(p);return [<b>{p.number}</b>,p.date,data.contacts.find(c=>c.id===p.supplier)?.name||"Sin proveedor",a.units,money(a.goods),money(a.expenses),<b>{money(a.total)}</b>,<Status value={p.status}/>,<Button kind="secondary" onClick={()=>openPurchase(p)}>Abrir</Button>]})}/>:<Empty icon={Truck} title="Aún no hay pedidos" desc="Agrega mercancía y cada gasto individual. El costo por unidad se calculará automáticamente." action={<Button onClick={()=>openPurchase()}><Plus size={17}/> Crear orden</Button>}/>}</section></>}
- {page==="Inventario"&&<><Heading title="Inventario" subtitle="Existencias disponibles, reservas, testers, dañados y kardex." action={<Button onClick={()=>{setMv({productId:"",kind:"Entrada",qty:1,note:""});setModal("movement")}}><Plus size={18}/> Ajustar inventario</Button>}/><div className="statGrid"><Stat icon={Boxes} title="Unidades disponibles" value={String(available)} sub="Descontando reservas"/><Stat icon={Package} title="Unidades reservadas" value={String(sum(data.products.map(p=>p.reserved)))} sub="Comprometidas con clientes"/><Stat icon={Calculator} title="Valor de existencias" value={money(inventory)} sub="Costo promedio ponderado"/><Stat icon={AlertTriangle} title="Stock bajo" value={String(low.length)} sub="Referencias en alerta"/></div><section className="panel"><div className="tools"><div className="search"><Search size={18}/><input value={search} placeholder="Buscar producto…" onChange={e=>setSearch(e.target.value)}/></div><Button kind="secondary" onClick={exportProducts}><Download size={16}/> Exportar</Button></div>{data.products.filter(filtered).length?<Table headers={["Producto","Existencias","Reservado","Disponible","Tester","Dañado","En tránsito","Costo real","Valor"]} rows={data.products.filter(filtered).map(p=>[<div className="productCell"><Photo src={p.photo}/><div><b>{p.name}</b><small>{p.sku}</small></div></div>,p.stock,p.reserved,<b>{p.stock-p.reserved}</b>,p.testers,p.damaged,sum(pending.filter(x=>x.status==="En tránsito").flatMap(x=>x.lines.filter(l=>l.productId===p.id).map(l=>l.qty))),money(p.cost,2),money(p.stock*p.cost)])}/>:<Empty title="No hay existencias" desc="Crea productos y recibe tus compras para aumentar el inventario."/>}</section><section className="panel"><div className="panelTitle"><h2>Historial de movimientos</h2></div>{data.movements.length?<Table headers={["Fecha","Producto","Movimiento","Cantidad","Motivo"]} rows={data.movements.map(m=>[m.date,getProduct(m.productId)?.name||"Producto",m.kind,m.qty,m.note])}/>:<Empty icon={History} title="Sin movimientos" desc="Las entradas, salidas y ajustes se registrarán aquí."/>}</section></>}
- {(page==="Ventas y POS"||page==="Facturación")&&<><Heading title={page} subtitle={page==="Facturación"?"Comprobantes internos y cotizaciones. La emisión electrónica DIAN requiere integración habilitada.":"Registra ventas, consulta precios sugeridos, clientes y métodos de pago."} action={<div className="actions"><Button kind="secondary" onClick={()=>openSale("Cotización")}><FileText size={17}/> Cotizar</Button><Button onClick={()=>openSale()}><Plus size={18}/> Nueva venta</Button></div>}/>{page==="Facturación"&&<div className="info"><AlertTriangle size={20}/><div><b>Facturación electrónica no conectada</b><p>Los documentos generados son comprobantes internos, no facturas electrónicas DIAN.</p></div></div>}<div className="statGrid three"><Stat icon={Store} title="Ventas confirmadas" value={money(salesTotal)} sub={sold.length+" registros"}/><Stat icon={Tag} title="Costo de ventas" value={money(sum(sold.map(x=>x.cost)))} sub="Mercancía vendida"/><Stat icon={Percent} title="Utilidad bruta" value={money(profits)} sub={gross(salesTotal,sum(sold.map(x=>x.cost))).toFixed(1)+"% margen bruto"}/></div><Records data={data} view={viewSale}/></>}
+ {page==="Inventario"&&<><Heading title="Inventario" subtitle="Existencias disponibles, reservas, testers, dañados y kardex." action={<Button onClick={()=>{setMv({productId:"",kind:"Entrada",qty:1,note:""});setModal("movement")}}><Plus size={18}/> Ajustar inventario</Button>}/><div className="statGrid"><Stat icon={Boxes} title="Unidades disponibles" value={String(available)} sub="Descontando reservas"/><Stat icon={Package} title="Unidades reservadas" value={String(sum(data.products.map(p=>info(p).reserved)))} sub="Comprometidas con clientes"/><Stat icon={Calculator} title="Valor físico total" value={money(inventory)} sub="Incluye unidades reservadas"/><Stat icon={AlertTriangle} title="Disponibilidad baja" value={String(low.length)} sub="Referencias en alerta"/></div><section className="panel"><div className="tools"><div className="search"><Search size={18}/><input value={search} placeholder="Buscar producto…" onChange={e=>setSearch(e.target.value)}/></div><Button kind="secondary" onClick={exportProducts}><Download size={16}/> Exportar</Button></div><Inventory data={data} view={viewSale} filtered={filtered} Photo={Photo} adjust={(p,kind)=>{setMv({productId:p.id,kind,qty:1,note:""});setModal("movement")}}/></section><section className="panel"><div className="panelTitle"><h2>Historial de movimientos</h2></div>{data.movements.length?<Table headers={["Fecha","Producto","Movimiento","Cantidad","Motivo"]} rows={data.movements.map(m=>[m.date,getProduct(m.productId)?.name||"Producto",m.kind,m.qty,m.note])}/>:<Empty icon={History} title="Sin movimientos" desc="Las entradas, salidas y ajustes se registrarán aquí."/>}</section></>}
+ {(page==="Ventas y POS"||page==="Facturación")&&<><Heading title={page} subtitle={page==="Facturación"?"Comprobantes internos y cotizaciones. La emisión electrónica DIAN requiere integración habilitada.":"Registra ventas, consulta precios sugeridos, clientes y métodos de pago."} action={<div className="actions"><Button kind="secondary" onClick={()=>openSale("Cotización")}><FileText size={17}/> Cotizar</Button><Button onClick={()=>openSale()}><Plus size={18}/> Nueva venta</Button></div>}/>{page==="Facturación"&&<div className="info"><AlertTriangle size={20}/><div><b>Facturación electrónica no conectada</b><p>Los documentos generados son comprobantes internos, no facturas electrónicas DIAN.</p></div></div>}<div className="statGrid three"><Stat icon={Store} title="Ventas confirmadas" value={money(salesTotal)} sub={sold.length+" registros"}/><Stat icon={Tag} title="Costo de ventas" value={money(sum(sold.map(x=>x.cost)))} sub="Mercancía vendida"/><Stat icon={Percent} title="Utilidad bruta" value={money(profits)} sub={gross(salesTotal,sum(sold.map(x=>x.cost))).toFixed(1)+"% margen bruto"}/></div><Collections data={data} view={viewSale}/><Records data={data} view={viewSale}/></>}
  {page==="Finanzas"&&<><Heading title="Finanzas" subtitle="Control de ingresos, egresos y flujo de dinero registrado." action={<Button onClick={()=>{setTrans({id:uid(),date:today(),type:"Egreso",category:"",description:"",amount:0,method:"Efectivo"});setModal("transaction")}}><Plus size={18}/> Nuevo movimiento</Button>}/><Finance data={data} methods={methods} save={save} saving={saving} error={error} Modal={Modal}/></>}
  {(page==="Clientes"||page==="Proveedores")&&<><Heading title={page} subtitle="Directorio de contactos, información comercial y datos de identificación." action={<Button onClick={()=>openContact(page==="Clientes"?"Cliente":"Proveedor")}><Plus size={18}/> Nuevo {page==="Clientes"?"cliente":"proveedor"}</Button>}/><section className="panel">{data.contacts.filter(c=>c.type===(page==="Clientes"?"Cliente":"Proveedor")).length?<Table headers={["Nombre","Documento/NIT","Teléfono","Correo","Dirección",""]} rows={data.contacts.filter(c=>c.type===(page==="Clientes"?"Cliente":"Proveedor")).map(c=>[<b>{c.name}</b>,c.document||"—",c.phone||"—",c.email||"—",c.address||"—",<button className="iconbtn" onClick={()=>openContact(c.type,c)} title="Editar"><Edit3 size={17}/></button>])}/>:<Empty icon={page==="Clientes"?Users:Truck} title="Directorio vacío" desc="Guarda los datos de contacto para seleccionarlos al comprar o vender."/>}</section></>}
  {page==="Reportes"&&<><Heading title="Reportes y rentabilidad" subtitle="Indicadores acumulados de tu operación." action={<Button kind="secondary" onClick={()=>download("ventas.csv","\ufeff"+csv(["Documento","Fecha","Total","Costo","Utilidad","Margen"],sold.map(t=>[t.number,t.date,t.total,t.cost.toFixed(2),(t.total-t.cost).toFixed(2),gross(t.total,t.cost).toFixed(2)])),"text/csv;charset=utf-8")}><Download size={17}/> Exportar ventas</Button>}/><div className="statGrid three"><Stat icon={ChartNoAxesCombined} title="Ingresos por ventas" value={money(salesTotal)} sub="Ventas confirmadas"/><Stat icon={Wallet} title="Utilidad bruta" value={money(profits)} sub="Antes de gastos operativos"/><Stat icon={Percent} title="Margen bruto global" value={gross(salesTotal,sum(sold.map(t=>t.cost))).toFixed(2)+"%"} sub="Utilidad sobre ventas"/></div><section className="panel"><div className="panelTitle"><h2>Rentabilidad por producto</h2><Button kind="secondary" onClick={exportProducts}>Exportar inventario</Button></div>{data.products.length?<Table headers={["Producto","Costo real","Precio","Utilidad unitaria","Margen actual","Precio mínimo"]} rows={data.products.map(p=>[p.name,money(p.cost,2),money(p.price),money(p.price-p.cost,2),gross(p.price,p.cost).toFixed(2)+"%",money(priceRule(p.cost,s).min)])}/>:<Empty icon={ChartNoAxesCombined} title="Aún no hay datos" desc="Crea productos y registra costos para analizar su rentabilidad."/>}</section></>}
@@ -132,8 +134,632 @@ export default function ERP(){
  <Field label="Notas del pedido"><textarea disabled={readOnly} value={purchase.notes} onChange={e=>setPurchase({...purchase,notes:e.target.value})}/></Field></div><footer><Button kind="secondary" onClick={()=>setModal(null)}>Cerrar</Button>{!readOnly&&<>{purchase.status!=="Recibido"&&<Button kind="secondary" disabled={saving||!ready} onClick={()=>savePurchase(false)}>Guardar pedido</Button>}<Button disabled={saving||!ready||purchase.status==="Cancelado"} onClick={()=>savePurchase(true)}><CheckCircle2 size={18}/> Guardar y recibir</Button></>}</footer></Modal>}
  {modal==="contact"&&<Modal title={(data.contacts.some(c=>c.id===contact.id)?"Editar ":"Nuevo ")+contact.type.toLowerCase()} onClose={()=>setModal(null)}><div className="modalBody"><div className="formGrid"><Field label="Nombre o razón social *"><input value={contact.name} onChange={e=>setContact({...contact,name:e.target.value})}/></Field><Field label="Documento / NIT"><input value={contact.document} onChange={e=>setContact({...contact,document:e.target.value})}/></Field><Field label="Teléfono"><input value={contact.phone} onChange={e=>setContact({...contact,phone:e.target.value})}/></Field><Field label="Correo"><input value={contact.email} onChange={e=>setContact({...contact,email:e.target.value})}/></Field><Field label="Dirección"><input value={contact.address} onChange={e=>setContact({...contact,address:e.target.value})}/></Field></div><Field label="Notas"><textarea value={contact.notes} onChange={e=>setContact({...contact,notes:e.target.value})}/></Field></div><footer><Button kind="secondary" onClick={()=>setModal(null)}>Cancelar</Button><Button disabled={saving||!ready} onClick={saveContact}>Guardar contacto</Button></footer></Modal>}
  {modal==="transaction"&&<Modal title="Registrar movimiento financiero" onClose={()=>setModal(null)}><div className="modalBody"><div className="formGrid"><Field label="Tipo"><select value={trans.loan?"Préstamo recibido":trans.type} onChange={e=>{const loan=e.target.value==="Préstamo recibido";setTrans({...trans,type:e.target.value==="Egreso"?"Egreso":"Ingreso",loan,category:loan?"Préstamo":trans.loan?"":trans.category,method:"Efectivo"})}}><option>Ingreso</option><option>Egreso</option><option>Préstamo recibido</option></select></Field><Field label="Fecha"><input type="date" value={trans.date} onChange={e=>setTrans({...trans,date:e.target.value})}/></Field><Field label="Categoría"><input value={trans.category} onChange={e=>setTrans({...trans,category:e.target.value})}/></Field><Field label="Valor (COP)"><Num value={trans.amount} onChange={n=>setTrans({...trans,amount:n})}/></Field><Field label="Medio de pago"><select value={trans.method} onChange={e=>setTrans({...trans,method:e.target.value})}>{methods.filter(m=>!trans.loan||m!=="Crédito").map(m=><option key={m}>{m}</option>)}</select></Field>{(trans.loan||trans.method==="Crédito")&&<Field label="Vencimiento opcional"><input type="date" min={trans.date} value={trans.due||""} onChange={e=>setTrans({...trans,due:e.target.value})}/></Field>}</div>{trans.loan&&<p>Registra el dinero que recibiste prestado. Si debes directamente al proveedor, usa Crédito en la compra en lugar de registrar un préstamo.</p>}<Field label={trans.loan?"Quién te prestó y concepto":"Concepto"}><textarea value={trans.description} onChange={e=>setTrans({...trans,description:e.target.value})}/></Field></div><footer><Button kind="secondary" onClick={()=>setModal(null)}>Cancelar</Button><Button disabled={saving||!ready} onClick={async()=>{if(trans.date>today()||((trans.loan||trans.method==="Crédito")&&trans.due&&trans.due<trans.date))return setNotice("Revisa la fecha y el vencimiento.");if(!trans.description.trim()||!trans.category.trim()||!trans.date||!(trans.amount>0))return setNotice("Completa los datos y un valor positivo.");if(await save({...data,transactions:[trans,...data.transactions]},"Movimiento financiero: "+trans.description))setModal(null)}}>Guardar movimiento</Button></footer></Modal>}
- {modal==="movement"&&<Modal title="Ajuste de inventario" onClose={()=>setModal(null)}><div className="modalBody"><Field label="Producto"><select value={mv.productId} onChange={e=>setMv({...mv,productId:e.target.value})}><option value="">Seleccionar</option>{data.products.map(p=><option key={p.id} value={p.id}>{p.name} · disponible {p.stock-p.reserved}</option>)}</select></Field><div className="formGrid"><Field label="Movimiento"><select value={mv.kind} onChange={e=>setMv({...mv,kind:e.target.value})}>{["Entrada","Salida","Reservar","Liberar reserva","Tester","Dañado","Devolución"].map(x=><option key={x}>{x}</option>)}</select></Field><Field label="Unidades"><Num min={1} value={mv.qty} onChange={n=>setMv({...mv,qty:n})}/></Field></div><Field label="Motivo del ajuste *"><textarea value={mv.note} onChange={e=>setMv({...mv,note:e.target.value})}/></Field></div><footer><Button kind="secondary" onClick={()=>setModal(null)}>Cancelar</Button><Button disabled={saving||!ready} onClick={saveMovement}>Confirmar ajuste</Button></footer></Modal>}
+ {modal==="movement"&&<Modal title="Ajuste de inventario" onClose={()=>setModal(null)}><div className="modalBody"><Field label="Producto"><select value={mv.productId} onChange={e=>setMv({...mv,productId:e.target.value})}><option value="">Seleccionar</option>{data.products.map(p=><option key={p.id} value={p.id}>{p.name} · libre {info(p).free} · manual {p.reserved} · cotizado {info(p).quoted}</option>)}</select></Field><div className="formGrid"><Field label="Movimiento"><select value={mv.kind} onChange={e=>setMv({...mv,kind:e.target.value})}>{["Entrada","Salida","Reservar","Liberar reserva","Tester","Dañado","Devolución"].map(x=><option key={x}>{x}</option>)}</select></Field><Field label="Unidades"><Num min={1} value={mv.qty} onChange={n=>setMv({...mv,qty:n})}/></Field></div><Field label="Motivo del ajuste *"><textarea value={mv.note} onChange={e=>setMv({...mv,note:e.target.value})}/></Field></div><footer><Button kind="secondary" onClick={()=>setModal(null)}>Cancelar</Button><Button disabled={saving||!ready} onClick={saveMovement}>Confirmar ajuste</Button></footer></Modal>}
  {modal==="sale"&&<Desk type={saleType} data={data} methods={methods} saving={saving} error={error} Modal={Modal} Photo={Photo} close={()=>setModal(null)} view={viewSale} save={save}/>}
- {modal==="receipt"&&receipt&&<Modal title={"Documento "+receipt.number} onClose={()=>setModal(null)} wide><div className="modalBody"><div className="receipt" id="printReceipt"><div className="receiptHeader">{s.logo&&<PrivateImage src={s.logo} alt="Logo"/>}<h2>{s.name}</h2><p>{[s.nit&&"NIT "+s.nit,s.address,s.phone].filter(Boolean).join(" · ")}</p><h3>{receipt.status==="Anulada"&&"ANULADA · "}{receipt.type==="Venta"?"COMPROBANTE INTERNO":"COTIZACIÓN"} {receipt.number}</h3><p>{receipt.date} · {buyer(data,receipt)}</p></div><Table headers={["Producto","Cantidad","Precio unitario","Total"]} rows={receipt.lines.map(l=>[<>{l.name}{l.base&&l.base>l.price?<small> · Descuento por ud. {money(l.base-l.price)}</small>:null}</>,l.qty,money(l.price),money(l.qty*l.price)])}/><div className="receiptTotal">Total: {money(receipt.total)}</div>{receipt.type==="Venta"&&<p>{receipt.method}{receipt.cash!=null&&" · Recibido "+money(receipt.cash)+" · Cambio "+money(receipt.cash-receipt.total)}</p>}{receipt.method==="Crédito"&&receipt.status==="Confirmada"&&<p>Abonado {money(paid(data,receipt.id))} · Saldo {money(receipt.total-paid(data,receipt.id))}{receipt.due&&" · Vence "+receipt.due}</p>}<p>{receipt.notes}</p><p>{s.receiptNote}</p><small>Documento interno. No corresponde a una factura electrónica DIAN.</small></div></div><footer>{receipt.status==="Confirmada"&&<button className="btn secondary" disabled={saving} onClick={()=>annul(receipt)}>Anular</button>}<Button kind="secondary" onClick={()=>setModal(null)}>Cerrar</Button><Button onClick={()=>window.print()}><Printer size={17}/> Imprimir / PDF</Button></footer></Modal>}
+ {modal==="receipt"&&receipt&&<PaymentDocument data={data} doc={receipt} save={save} close={()=>setModal(null)} busy={saving} error={error} cancel={annul} view={viewSale}/>}
  </div>
+}
+const paymentTotal=paid,businessDate=today
+function collectionSummary(data) {
+  const docs = new Map(
+    data.sales.filter((d) => d.status === "Confirmada").map((d) => [d.id, d]),
+  );
+  const rows = (data.payments || [])
+    .filter((p) => docs.has(p.source))
+    .map((p) => ({ ...p, doc: docs.get(p.source) }))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const active = rows.filter((p) => !p.voided),
+    advances = active.filter((p) => p.doc.type !== "Venta");
+  const sales = sum(
+    [...docs.values()]
+      .filter((d) => d.type === "Venta")
+      .map((d) => (d.method === "Crédito" ? paymentTotal(data, d.id) : d.total)),
+  );
+  const deposits = sum(advances.map((p) => p.amount));
+  return { rows, sales, deposits, total: sales + deposits, active, advances };
+}
+function Collections({ data, view }) {
+  const h = React.createElement,
+    [open, toggle] = React.useState(false),
+    [search, query] = React.useState(""),
+    [filter, choose] = React.useState("Activos"),
+    { rows, sales, deposits, total, active, advances } =
+      collectionSummary(data),
+    visible = rows.filter(
+      (p) =>
+        (filter === "Anulados"
+          ? p.voided
+          : !p.voided && (filter === "Activos" || filter === p.doc.type)) &&
+        normalize(
+          [
+            buyer(data, p.doc),
+            p.doc.number,
+            p.note,
+            p.method,
+            p.date,
+            "AB-" + p.id.slice(0, 8),
+          ].join(" "),
+        ).includes(normalize(search)),
+    );
+  return h(
+    "section",
+    { className: "panel pay10" },
+    h(
+      "style",
+      null,
+      `
+ .pay10 .fig10{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:15px}
+ .pay10 .fig10 div{display:grid;gap:4px;min-width:0}.pay10 .fig10 b{font-size:clamp(17px,2vw,24px);overflow-wrap:anywhere}
+ .pay10 .fig10 div:first-child b{color:#49e1af}.pay10 small{color:#a9bfb8;font-size:12px;display:block}
+ .pay10 .row10{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between}
+ .pay10 .entry10{width:100%;text-align:left;border-top:1px solid #345048;padding:14px 0;cursor:pointer}
+ .pay10 .entry10:hover{color:#49e1af}.pay10 .entry10 span:last-child{text-align:right}
+ .pay10 .field{flex:1 1 140px}.pay10 .search10{margin:16px 0}
+ @media(max-width:700px){.pay10 .fig10{grid-template-columns:repeat(2,minmax(0,1fr));font-size:13px}.pay10 .fig10 div:first-child{grid-column:1/-1}.pay10 .fig10 div:first-child b{font-size:24px}.pay10 .entry10 span{max-width:100%;overflow-wrap:anywhere}}
+ `,
+    ),
+    h(
+      "div",
+      { className: "fig10" },
+      h(
+        "div",
+        null,
+        "Total recibido de clientes",
+        h("b", null, money(total)),
+        h("small", null, "Acumulado de ventas y cotizaciones"),
+      ),
+      h(
+        "div",
+        null,
+        "Cobrado en ventas",
+        h("b", null, money(sales)),
+        h("small", null, "Incluye los abonos ya facturados"),
+      ),
+      h(
+        "div",
+        null,
+        "Anticipos de cotizaciones",
+        h("b", null, money(deposits)),
+        h("small", null, advances.length + " abonos sin facturar"),
+      ),
+    ),
+    h(
+      "div",
+      { className: "row10" },
+      h(
+        "small",
+        null,
+        active.length +
+          " abonos activos · Los pagos de contado están incluidos en ventas.",
+      ),
+      h(
+        Button,
+        { kind: "secondary", onClick: () => toggle(!open) },
+        open ? "Ocultar historial" : "Historial de abonos",
+      ),
+    ),
+    open &&
+      h(
+        "div",
+        null,
+        h(
+          "div",
+          { className: "row10 search10" },
+          h(
+            "label",
+            { className: "field" },
+            "Buscar abono",
+            h("input", {
+              value: search,
+              placeholder: "Cliente, documento, fecha o medio",
+              onChange: (e) => query(e.target.value),
+            }),
+          ),
+          h(
+            "label",
+            { className: "field" },
+            "Mostrar abonos",
+            h(
+              "select",
+              { value: filter, onChange: (e) => choose(e.target.value) },
+              ["Activos", "Cotización", "Venta", "Anulados"].map((x) =>
+                h("option", { key: x }, x),
+              ),
+            ),
+          ),
+        ),
+        visible.length
+          ? visible.map((p) =>
+              h(
+                "button",
+                {
+                  key: p.id,
+                  className: "row10 entry10",
+                  onClick: () => view({ ...p.doc, openPayment: p.id }),
+                },
+                h(
+                  "span",
+                  null,
+                  h("b", null, buyer(data, p.doc)),
+                  h(
+                    "small",
+                    null,
+                    p.doc.type +
+                      " " +
+                      p.doc.number +
+                      " · " +
+                      p.date +
+                      " · " +
+                      p.method,
+                  ),
+                ),
+                h(
+                  "span",
+                  null,
+                  h("b", null, money(p.amount)),
+                  h(
+                    "small",
+                    null,
+                    p.voided ? "Anulado · Ver recibo" : "Ver recibo ›",
+                  ),
+                ),
+              ),
+            )
+          : h("p", null, "No hay abonos para esta selección."),
+      ),
+  );
+}
+function PaymentDocument({
+  data,
+  doc: inputDoc,
+  save,
+  close,
+  busy,
+  error,
+  cancel,
+  view,
+}) {
+  const { openPayment, ...doc } = inputDoc;
+  const h = React.createElement,
+    state = React.useState,
+    cfg = data.settings,
+    [mode, set] = state(""),
+    [value, amount] = state(""),
+    [day, date] = state(businessDate),
+    [method, pick] = state("Efectivo"),
+    [memo, note] = state(""),
+    [selected, select] = state(openPayment || ""),
+    quote = doc.type !== "Venta",
+    active = doc.status === "Confirmada",
+    history = (data.payments || []).filter((p) => p.source === doc.id),
+    receipt = history.find((p) => p.id === selected),
+    tracked = quote || doc.method === "Crédito",
+    paid = tracked ? paymentTotal(data, doc.id) : doc.total,
+    left = doc.total - paid,
+    eligible = active && tracked && left > 0,
+    valid =
+      eligible &&
+      Number.isSafeInteger(+value) &&
+      +value > 0 &&
+      +value <= left &&
+      day >= (doc.quoteDate || doc.date) &&
+      day <= businessDate(),
+    client = data.contacts.find((c) => c.id === doc.customer),
+    ref = (p) => "AB-" + p.id.slice(0, 8).toUpperCase(),
+    btn = (label, fn, disabled = false, kind = "secondary") =>
+      h(Button, { kind, disabled: busy || disabled, onClick: fn }, label),
+    line = (a, b, cls = "") =>
+      h(
+        "div",
+        { className: "duo " + cls },
+        h("span", null, a),
+        h("b", null, b),
+      ),
+    field = (name, node) => h("label", { className: "field" }, name, node),
+    kind = receipt
+      ? "Recibo de abono"
+      : quote
+        ? "Cotización"
+        : "Factura interna",
+    atPayment =
+      receipt &&
+      (receipt.balanceAfter ??
+        doc.total -
+          sum(
+            history
+              .slice(history.indexOf(receipt))
+              .filter((p) => !p.voided)
+              .map((p) => p.amount),
+          ));
+  async function record() {
+    if (!valid || busy) return;
+    const p = {
+      id: uid(),
+      source: doc.id,
+      date: day,
+      amount: +value,
+      method,
+      note: memo.trim(),
+      balanceAfter: left - value,
+      advance: quote,
+    };
+    if (
+      await save(
+        { ...data, payments: [p, ...(data.payments || [])] },
+        "Abono " +
+          doc.number +
+          " · " +
+          ref(p) +
+          " · " +
+          money(p.amount) +
+          " · " +
+          method,
+      )
+    ) {
+      select(p.id);
+      set("");
+      amount("");
+      note("");
+      date(businessDate());
+    }
+  }
+  async function undo(p) {
+    const reason = window
+      .prompt("Motivo para anular el abono de " + money(p.amount))
+      ?.trim();
+    if (reason && !busy)
+      await save(
+        {
+          ...data,
+          payments: data.payments.map((x) =>
+            x.id === p.id ? { ...x, voided: reason } : x,
+          ),
+        },
+        "Anulación " + ref(p) + " · " + doc.number + " · " + reason,
+      );
+  }
+  const find = (id) => data.products.find((p) => p.id === id),
+    other = reservations(data,doc.id), missing = doc.lines.find(
+      (l) => !find(l.productId)?.active || other(find(l.productId)).free < sum(doc.lines.filter(a=>a.productId===l.productId).map(a=>a.qty)),
+    );
+  async function convert() {
+    if (!active || !quote || busy || missing || (left && !doc.customer)) return;
+    const lines = doc.lines.map((l) => ({
+        ...l,
+        cost: find(l.productId).cost,
+      })),
+      today = businessDate(),
+      sale = {
+        ...doc,
+        lines,
+        quoteDate: doc.date,
+        date: today,
+        method: "Crédito",
+        type: "Venta",
+        cost: sum(lines.map((l) => l.cost * l.qty)),
+        exception: lines.some((l) => l.price < priceRule(l.cost, cfg).min)
+          ? "Precio acordado en cotización"
+          : undefined,
+      },
+      products = data.products.map((p) => ({
+        ...p,
+        stock:
+          p.stock -
+          sum(lines.filter((l) => l.productId === p.id).map((l) => l.qty)),
+      })),
+      movements = [
+        ...lines.map((l) => ({
+          id: uid(),
+          date: today,
+          productId: l.productId,
+          kind: "Venta",
+          qty: -l.qty,
+          note: doc.number,
+        })),
+        ...data.movements,
+      ];
+    if (
+      await save(
+        {
+          ...data,
+          products,
+          movements,
+          sales: data.sales.map((s) => (s.id === sale.id ? sale : s)),
+        },
+        "Venta desde cotización " + doc.number + " · Saldo " + money(left),
+      )
+    ) {
+      set("");
+      view(sale);
+    }
+  }
+  React.useEffect(() => {
+    const panel = document.querySelector(".paper9")?.parentElement;
+    if (panel) panel.scrollTop = mode ? panel.scrollHeight : 0;
+  }, [mode, selected]);
+  return h(
+    Modal,
+    {
+      wide: true,
+      title: kind + " · " + doc.number,
+      onClose: () => !busy && close(),
+    },
+    h(
+      "style",
+      null,
+      `
+ .paper9{border:1px solid #d8e3de;border-top:6px solid #104938;overflow-wrap:anywhere;font-size:14px;line-height:1.55}
+ .paper9 .duo{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:4px 0}
+ .paper9 .duo b{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+ .paper9 .brand9{font: bold 28px Georgia;color:#115541;letter-spacing:-.6px}
+ .paper9 .head10{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px solid #c5a365;padding-bottom:15px;margin-bottom:12px}
+ .paper9 .head10 img{max-width:100px;max-height:62px}
+ .paper9 .meta10{border-left:3px solid #c5a365;padding-left:12px;margin:12px 0 16px}
+ .paper9 .summary10{padding:10px 14px;background:#f1f7f4;border-radius:9px;margin:15px 0;border:1px solid #dce9e3;break-inside:avoid}
+ .paper9 .foot10{text-align:center;border-top:1px solid #d4dfda;margin-top:20px;padding-top:12px}
+ .paper9 .foot10 p{font:italic 17px Georgia;color:#174e40}
+ .paper9 .hero9 b{font-size:22px}
+ @media(max-width:500px){.paper9 .duo{flex-wrap:wrap;gap:4px}.paper9 .hero9 b{font-size:19px}.paper9 .summary10{padding:8px}}
+ .paper9 .hero9{font-size:19px;color:#12563e;border-top:1px solid #a7caba;margin-top:10px;padding:12px 0}
+ .paper9 .tag9{letter-spacing:2px;font-size:11px;text-transform:uppercase;color:#705429;font-weight:bold;margin-top:16px}
+ .paper9 p{margin:4px 0;color:#42564f;font-size:13px}
+ .paper9 .item9{padding:9px 0;border-bottom:1px solid #dde7e3;break-inside:avoid}
+ .paper9 .item9 small{display:block}
+ .paper9 img{max-height:65px;max-width:160px}
+ .actions9{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:14px}
+ .actions9 label{flex:1 1 145px;min-width:0}
+ .actions9 strong{flex:1 1 190px;font-size:14px}
+ @media print{.hide9,.modalBackdrop .hide9{display:none!important}.paper9 .duo{break-inside:avoid}.modalBackdrop .modal.wide{max-width:none;max-height:none;overflow:visible}.paper9{padding:12px}}
+ `,
+    ),
+    h(
+      "div",
+      { className: "modalBody" },
+      h(
+        "div",
+        { className: "receipt paper9", id: "printReceipt" },
+        h(
+          "div",
+          { className: "head10" },
+          h("div", { className: "brand9" }, cfg.name),
+          cfg.logo && h(PrivateImage, { src: cfg.logo, alt: "Logo" }),
+        ),
+        h(
+          "p",
+          null,
+          [cfg.nit && "NIT " + cfg.nit, cfg.phone, cfg.address, cfg.email]
+            .filter(Boolean)
+            .join(" · "),
+        ),
+        h(
+          "div",
+          { className: "meta10" },
+          h(
+            "div",
+            { className: "tag9" },
+            kind + " · " + (receipt ? ref(receipt) : doc.number),
+          ),
+          line(buyer(data, doc), receipt?.date || doc.date),
+        ),
+        client?.document && h("p", null, "Documento " + client.document),
+        receipt &&
+          h(
+            "p",
+            null,
+            (receipt.advance ? "Cotización " : "Documento ") + doc.number,
+          ),
+        !receipt &&
+          doc.quoteDate &&
+          h("p", null, "Cotización del " + doc.quoteDate),
+        (!active || receipt?.voided) &&
+          h(
+            "b",
+            { style: { color: "#aa3020" } },
+            "ANULADO · " + (receipt?.voided || doc.voidReason),
+          ),
+        h("div", { className: "tag9" }, "Detalle en COP"),
+        doc.lines.map((l, i) =>
+          h(
+            "div",
+            { key: i, className: "item9" },
+            line(l.name, money(l.qty * l.price)),
+            h(
+              "small",
+              null,
+              l.qty +
+                " × " +
+                money(l.price) +
+                (l.base > l.price
+                  ? " · Descuento por unidad " + money(l.base - l.price)
+                  : ""),
+            ),
+          ),
+        ),
+        h(
+          "div",
+          { className: "summary10" },
+          line("Total", money(doc.total)),
+          receipt
+            ? h(
+                React.Fragment,
+                null,
+                line("Abono recibido", money(receipt.amount), "hero9"),
+                line("Medio de pago", receipt.method),
+                !receipt.voided &&
+                  line("Pagado hasta ese abono", money(doc.total - atPayment)),
+                h("p", null, receipt.note),
+                !receipt.voided &&
+                  line(
+                    receipt.balanceAfter == null
+                      ? "Saldo reconstruido al abonar"
+                      : "Saldo al registrar el abono",
+                    money(atPayment),
+                  ),
+              )
+            : h(
+                React.Fragment,
+                null,
+                history
+                  .filter((p) => !p.voided)
+                  .slice()
+                  .reverse()
+                  .map((p) =>
+                    h(
+                      "div",
+                      { key: p.id },
+                      line(p.date + " · " + p.method, money(p.amount)),
+                    ),
+                  ),
+                !tracked && line("Medio de pago", doc.method),
+                doc.cash != null &&
+                  line(
+                    "Recibido " + money(doc.cash) + " · Cambio",
+                    money(doc.cash - doc.total),
+                  ),
+                active && line("Total pagado", money(paid)),
+                active &&
+                  line(
+                    left ? "Saldo pendiente" : "Pagado en su totalidad",
+                    money(left),
+                    "hero9",
+                  ),
+                doc.due && left > 0 && h("p", null, "Vence " + doc.due),
+                h("p", null, doc.notes),
+              ),
+        ),
+        h(
+          "div",
+          { className: "foot10" },
+          h(
+            "p",
+            null,
+            quote && !receipt
+              ? "Cotización con reserva de inventario."
+              : cfg.receiptNote,
+          ),
+          h(
+            "small",
+            null,
+            "Documento interno. No corresponde a una factura electrónica DIAN.",
+          ),
+        ),
+      ),
+      h(
+        "div",
+        { className: "hide9" },
+        error && h("p", { role: "alert" }, error),
+        !receipt &&
+          !mode &&
+          history.map((p) =>
+            h(
+              "div",
+              { className: "actions9", key: p.id },
+              h(
+                "strong",
+                null,
+                p.date +
+                  " · " +
+                  money(p.amount) +
+                  " · " +
+                  p.method +
+                  (p.voided ? " · Anulado" : ""),
+              ),
+              btn("Ver recibo", () => select(p.id)),
+              !p.voided && active && btn("Anular abono", () => undo(p)),
+            ),
+          ),
+        mode === "add" &&
+          h(
+            "div",
+            { className: "actions9" },
+            field(
+              "Abono en pesos",
+              h("input", {
+                autoFocus: true,
+                type: "number",
+                min: 1,
+                max: left,
+                value,
+                onChange: (e) => amount(e.target.value),
+              }),
+            ),
+            field(
+              "Fecha del pago",
+              h("input", {
+                type: "date",
+                value: day,
+                min: doc.quoteDate || doc.date,
+                max: businessDate(),
+                onChange: (e) => date(e.target.value),
+              }),
+            ),
+            field(
+              "Medio de pago",
+              h(
+                "select",
+                { value: method, onChange: (e) => pick(e.target.value) },
+                ln
+                  .filter((m) => m !== "Crédito")
+                  .map((m) => h("option", { key: m }, m)),
+              ),
+            ),
+            field(
+              "Referencia opcional",
+              h("input", {
+                value: memo,
+                onChange: (e) => note(e.target.value),
+              }),
+            ),
+            h(
+              "strong",
+              null,
+              valid
+                ? "Queda pendiente " + money(left - value)
+                : "Ingresa entre $1 y " + money(left) + " y una fecha válida.",
+            ),
+          ),
+        mode === "convert" &&
+          h(
+            "p",
+            null,
+            missing
+              ? "Revisa las demás reservas, las unidades físicas o el estado de " + missing.name
+              : left && !doc.customer
+                ? "Para facturar a consumidor final completa el pago primero."
+                : "Se descontará el inventario y se conservará el número del documento. " +
+                  (left
+                    ? "Quedarán por cobrar " + money(left) + "."
+                    : "El pedido ya está pagado."),
+          ),
+      ),
+    ),
+    h(
+      "footer",
+      null,
+      mode
+        ? btn("Volver", () => set(""))
+        : receipt
+          ? btn("Volver al documento", () => select(""))
+          : active &&
+            btn("Anular documento", () => cancel(doc), tracked && paid > 0),
+      !mode && btn("Imprimir / PDF", () => window.print()),
+      !receipt &&
+        !mode &&
+        quote &&
+        active &&
+        btn("Facturar", () => set("convert")),
+      !receipt &&
+        !mode &&
+        eligible &&
+        btn("Registrar abono", () => set("add"), false, "primary"),
+      mode === "add" && btn("Guardar y ver recibo", record, !valid, "primary"),
+      mode === "convert" &&
+        btn(
+          "Confirmar venta",
+          convert,
+          !!missing || (!!left && !doc.customer),
+          "primary",
+        ),
+    ),
+  );
 }
