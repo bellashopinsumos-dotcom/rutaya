@@ -12,3 +12,14 @@ assert.equal(row("Sin identificar").out,37000);
 assert.equal(rows.reduce((a,r)=>a+r.balance,0),book.income-book.out);
 assert.equal(methodBalances(ledger(empty).flows).find(r=>r.method==="Nequi")?.balance,0);
 console.log("Saldos por medio y conciliación total OK");
+
+import {correctReceivedPurchase} from "./model";
+const purchase:any={id:"consign",number:"OC-2",date:"2026-12-24",receivedAt:"2026-12-24",supplier:"",status:"Recibido",method:"Efectivo",lines:[{productId:"consign",qty:2,unitCost:65000}],expenses:[],allocation:"unit",notes:""};
+const before={...empty,purchases:[purchase]};
+const changed=correctReceivedPurchase(before,{...purchase,lines:[{...purchase.lines[0],unitCost:0}]},"Consignación sin pago propio");
+assert.equal(ledger(before).out,130000);
+assert.equal(ledger(changed.state).out,0);
+assert.equal(methodBalances(ledger(changed.state).flows).find(r=>r.method==="Efectivo")?.balance,0);
+assert.equal(changed.state.movements,before.movements);
+assert.equal(changed.state.products,before.products);
+console.log("Corrección de compra se refleja en Finanzas y caja OK");
