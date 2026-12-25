@@ -53,3 +53,26 @@ export function reservations(data:State, except?:string) {
   return {quotes,quoted,reserved,free,shortage,label}
  }
 }
+
+
+// Corrige solo importes de un comprobante interno confirmado. No toca existencias,
+// productos, movimientos ni abonos; el cambio de total requiere no tener cobros activos.
+export function correctSaleAmounts(data:State,id:string,draft:{price:string;cost:string}[],reason:string){
+ const doc=data.sales.find(s=>s.id===id);
+ if(!doc||doc.type!=="Venta"||doc.status!=="Confirmada")throw Error("La venta ya no está disponible para corregir.");
+ if(!reason.trim())throw Error("Indica el motivo de la corrección.");
+ if(!draft.length||draft.length!==doc.lines.length)throw Error("No se pueden cambiar productos ni cantidades aquí.");
+ const lines=doc.lines.map((l,i)=>{
+  const price=Number(draft[i].price),cost=Number(draft[i].cost);
+  if(!draft[i].price.trim()||!Number.isSafeInteger(price)||price<=0||!draft[i].cost.trim()||!Number.isFinite(cost)||cost<0)throw Error("Revisa el precio y costo unitario de "+l.name+".");
+  return {...l,price,cost,base:price===l.price?l.base:price};
+ });
+ const total=sum(lines.map(l=>l.qty*l.price)),cost=sum(lines.map(l=>l.qty*l.cost));
+ if(!Number.isSafeInteger(total)||total<=0||!Number.isFinite(cost))throw Error("El total o costo no es válido.");
+ if(total!==doc.total&&(data.payments||[]).some(p=>p.source===id&&!p.voided))throw Error("Esta venta tiene abonos activos. No puedes cambiar su total sin revisar primero los cobros.");
+ if(lines.every((l,i)=>l.price===doc.lines[i].price&&l.cost===doc.lines[i].cost))throw Error("No hay cambios para guardar.");
+ const detail=lines.map((l,i)=>l.name+": precio "+money(doc.lines[i].price)+" → "+money(l.price)+", costo "+money(doc.lines[i].cost,2)+" → "+money(l.cost,2)).join(" · ");
+ const event="Corrección de importes "+doc.number+" · Total "+money(doc.total)+" → "+money(total)+" · Costo "+money(doc.cost,2)+" → "+money(cost,2)+" · "+detail+(total!==doc.total&&doc.cash!=null?" · Efectivo original registrado: "+money(doc.cash):"")+" · Motivo: "+reason.trim();
+ const sale:Sale={...doc,lines,total,cost, ...(total!==doc.total?{cash:undefined}:{}),internalNote:[doc.internalNote,"Corrección de importes: "+reason.trim()].filter(Boolean).join(" · ")};
+ return {sale,state:{...data,sales:data.sales.map(s=>s.id===id?sale:s)},event};
+}

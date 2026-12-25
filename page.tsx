@@ -6,7 +6,7 @@ import {Desk,Records,buyer,normalize} from "./pos";
 import {Products} from "./Products"
 import {Finance,Summary,collectionSummary} from "./finance";
 import {Inventory} from "./Inventory"
-import {reservations,paid} from "./model";
+import {reservations,paid,correctSaleAmounts} from "./model";
 import React,{useEffect,useState,useRef} from "react";
 import {LayoutDashboard,Package,ShoppingCart,Boxes,ReceiptText,Wallet,Users,Truck,ChartNoAxesCombined,Settings,Plus,Search,Menu,X,ChevronRight,ImagePlus,ArrowUpRight,CheckCircle2,AlertTriangle,Download,Printer,Trash2,Edit3,RefreshCcw,FileText,Calculator,History,Warehouse,Store,PanelLeftClose,LockKeyhole,Banknote,Calendar,Camera,Tag,Barcode,Percent,ClipboardList} from "lucide-react";
 import {State,Product,Purchase,Sale,Contact,Transaction,Movement,empty,uid,today,money,sum,gross,priceRule,allocate,productBlank,purchaseBlank} from "./model";
@@ -313,6 +313,8 @@ function PaymentDocument({
     [method, pick] = state("Efectivo"),
     [memo, note] = state(""),
     [selected, select] = state(openPayment || ""),
+    [amountDraft, setAmountDraft] = state([]),
+    [adjustReason, setAdjustReason] = state(""),
     quote = doc.type !== "Venta",
     active = doc.status === "Confirmada",
     history = (data.payments || []).filter((p) => p.source === doc.id),
@@ -355,6 +357,28 @@ function PaymentDocument({
               .filter((p) => !p.voided)
               .map((p) => p.amount),
           ));
+  function startCorrection(){
+    setAmountDraft(doc.lines.map(l=>({price:String(l.price),cost:String(l.cost)})));
+    setAdjustReason("");
+    set("correct");
+  }
+  function changeAmount(i,key,value){
+    setAmountDraft(old=>old.map((l,j)=>i===j?{...l,[key]:value}:l));
+  }
+  let correction=null, correctionProblem="";
+  if(mode==="correct"){
+    try{correction=correctSaleAmounts(data,doc.id,amountDraft,adjustReason)}
+    catch(e){correctionProblem=e.message}
+  }
+  const correctedTotal=sum(amountDraft.map((l,i)=>Number(l.price)*(doc.lines[i]?.qty||0)));
+  const correctedCost=sum(amountDraft.map((l,i)=>Number(l.cost)*(doc.lines[i]?.qty||0)));
+  async function commitCorrection(){
+    if(!correction||busy)return;
+    if(await save(correction.state,correction.event)){
+      set("");
+      view(correction.sale);
+    }
+  }
   async function record() {
     if (!valid || busy) return;
     const p = {
@@ -653,6 +677,21 @@ function PaymentDocument({
               !p.voided && active && btn("Anular abono", () => undo(p)),
             ),
           ),
+        mode === "correct" && h("section",{className:"panel",style:{marginTop:16}},
+          h("h3",null,"Corregir importes de la venta"),
+          h("p",null,"Cambia el precio o costo unitario. No se modifica el inventario ni la cantidad vendida. El costo es cero cuando solo registras una comisión sin costo propio."),
+          ...amountDraft.map((l,i)=>h("div",{key:i,className:"item9"},
+            h("b",null,doc.lines[i]?.name+" · "+doc.lines[i]?.qty+" unidad(es)"),
+            h("div",{className:"actions9"},
+              field("Precio unitario (COP)",h("input",{type:"number",min:1,step:1,value:l.price,disabled:busy,onChange:e=>changeAmount(i,"price",e.target.value)})),
+              field("Costo unitario (COP)",h("input",{type:"number",min:0,step:"any",value:l.cost,disabled:busy,onChange:e=>changeAmount(i,"cost",e.target.value)}))
+            )
+          )),
+          h("div",{className:"summary10"},line("Total anterior",money(doc.total)),line("Nuevo total",money(correctedTotal)),line("Nuevo costo",money(correctedCost,2)),line("Nueva utilidad",money(correctedTotal-correctedCost,2))),
+          field("Motivo obligatorio (se guarda en Auditoría)",h("textarea",{value:adjustReason,disabled:busy,placeholder:"Ej.: comisión por venta en consignación",onChange:e=>setAdjustReason(e.target.value)})),
+          correctionProblem&&h("p",{role:"status",className:"muted"},correctionProblem),
+          doc.cash!=null&&correctedTotal!==doc.total&&h("p",null,"Se conservará el efectivo original en Auditoría; el comprobante actualizado no mostrará un cambio incorrecto.")
+        ),
         mode === "add" &&
           h(
             "div",
@@ -728,6 +767,8 @@ function PaymentDocument({
           : active &&
             btn("Anular documento", () => cancel(doc), tracked && paid > 0),
       !mode && !receipt && active && btn(quote?"Editar cotización":"Editar cliente y notas",()=>edit(doc)),
+      !mode && !receipt && active && !quote && btn("Corregir importes",startCorrection),
+      mode==="correct" && btn("Guardar corrección",commitCorrection,!correction,"primary"),
       !mode && btn("Imprimir / PDF", () => window.print()),
       !receipt &&
         !mode &&

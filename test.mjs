@@ -25,3 +25,22 @@ for(const doc of [{...quote,status:'Anulada'},{...quote,type:'Venta'}]){
  assert.equal(check({...p,stock:0}).label,'Agotado')
 }
 console.log('OK')
+
+import {correctSaleAmounts} from './model.ts'
+const sale={id:'11',number:'V-00011',type:'Venta',status:'Confirmada',method:'Efectivo',cash:180000,total:180000,cost:130000,lines:[{name:'Loción A',productId:'a',qty:1,price:90000,cost:65000},{name:'Loción B',productId:'b',qty:1,price:90000,cost:65000}]}
+const db={...empty,sales:[sale],products:[p],movements:[{id:'m'}]}
+const draft=[{price:'25000',cost:'0'},{price:'25000',cost:'0'}]
+const corrected=correctSaleAmounts(db,'11',draft,'Venta en consignación, $130.000 entregados')
+assert.equal(corrected.sale.total,50000)
+assert.equal(corrected.sale.cost,0)
+assert.equal(corrected.sale.cash,undefined)
+assert.equal(corrected.sale.number,sale.number)
+assert.equal(corrected.state.products,db.products)
+assert.equal(corrected.state.movements,db.movements)
+assert.equal(corrected.state.payments,db.payments)
+assert.match(corrected.event,/180.000/)
+assert.equal(db.sales[0].total,180000)
+assert.throws(()=>correctSaleAmounts({...db,payments:[{source:'11',amount:180000}]},'11',draft,'motivo'),/abonos activos/)
+assert.throws(()=>correctSaleAmounts(db,'11',draft,''),/motivo/)
+assert.throws(()=>correctSaleAmounts(db,'11',[{price:'25000',cost:''},{price:'25000',cost:'0'}],'motivo'),/costo/)
+console.log('Corrección de importes OK')
