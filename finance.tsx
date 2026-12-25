@@ -177,13 +177,57 @@ export function ledger(data: State) {
   };
 }
 
+// Agrupa únicamente movimientos realmente cobrados/pagados. Las ventas a crédito
+// sin cobro no son caja; los pagos sin medio específico no se atribuyen a Nequi ni efectivo.
+const cashMethods = ["Efectivo", "Nequi", "Daviplata", "Transferencia", "Tarjeta"];
+export function cashMethod(method:string|undefined){
+  const key=(method||"").trim().toLowerCase();
+  return cashMethods.find(m=>m.toLowerCase()===key)||"Sin identificar";
+}
+export function methodBalances(flows:Entry[]){
+  const rows=new Map([...cashMethods,"Sin identificar"].map(method=>[method,{method,income:0,out:0,count:0}]));
+  for(const f of flows){
+    const row=rows.get(cashMethod(f.method))!;
+    if(f.incoming)row.income+=f.amount;else row.out+=f.amount;
+    row.count++;
+  }
+  return [...rows.values()].map(r=>({...r,balance:r.income-r.out}));
+}
+function CashBalances({book,onMethod}:{book:ReturnType<typeof ledger>;onMethod?:(method:string)=>void}){
+  const balances=methodBalances(book.flows);
+  const cards=balances.filter(r=>r.method!=="Sin identificar"&&(r.count>0||["Efectivo","Nequi"].includes(r.method)));
+  const unidentified=balances.find(r=>r.method==="Sin identificar")!;
+  return <div className="cash15">
+    <div className="cash15heading">
+      <h3>¿Cuánto debería tener?</h3>
+      <small>Saldo estimado del negocio por medio de pago</small>
+    </div>
+    <div className="cash15grid">
+      {cards.map(row=><div className="cash15card" key={row.method}>
+        <span className="cash15label">{row.method}</span>
+        <strong className={row.balance<0?"cash15negative":"cash15positive"}>{money(row.balance)}</strong>
+        <div className="cash15detail"><span>Entradas <b>{money(row.income)}</b></span><span>Salidas <b>{money(row.out)}</b></span></div>
+        {onMethod&&<button className="textBtn" onClick={()=>onMethod(row.method)}>Ver movimientos</button>}
+      </div>)}
+    </div>
+    {unidentified.count>0&&<div className="cash15warning">
+      <b>Medio de pago sin identificar: {money(unidentified.balance)}</b>
+      <small>Entradas {money(unidentified.income)} · Salidas {money(unidentified.out)} · {unidentified.count} movimientos. No se asignan a Efectivo ni Nequi (por ejemplo, compras registradas como Contado u Otro).</small>
+      {onMethod&&<button className="textBtn" onClick={()=>onMethod("Sin identificar")}>Revisar movimientos</button>}
+    </div>}
+    <small className="cash15foot">Entradas cobradas menos salidas pagadas, sin saldo inicial ni traslados entre medios que no se hayan registrado. No es un saldo bancario consultado en tiempo real. Un saldo negativo indica salidas registradas superiores a las entradas de ese medio.</small>
+  </div>
+}
+
 export function Summary({
   data,
   go,
+  onMethod,
   book = ledger(data),
 }: {
   data: State;
   go?: () => void;
+  onMethod?: (method:string)=>void;
   book?: ReturnType<typeof ledger>;
 }) {
   const c = book.collections,
@@ -219,6 +263,7 @@ export function Summary({
           </button>
         )}
       </div>
+      <CashBalances book={book} onMethod={onMethod}/>
       <div className="metrics12">
         {metrics.map(([label, value, desc]) => (
           <div key={label}>
@@ -262,6 +307,7 @@ export function Finance({
   const { flows, bills, income, out, owed, pending } = book;
   const [filter, setFilter] = useState("Todos"),
     [kind, setKind] = useState("Todos"),
+    [methodFilter,setMethodFilter]=useState("Todos"),
     [q, query] = useState(""),
     [id, select] = useState(""),
     [amount, setAmount] = useState(""),
@@ -366,6 +412,7 @@ export function Finance({
     (f) =>
       (kind === "Todos" || f.incoming === (kind === "Entradas")) &&
       (!section || groupName(f) === section) &&
+      (methodFilter==="Todos"||cashMethod(f.method)===methodFilter) &&
       [f.category, f.label, f.detail, f.method, f.date]
         .join(" ")
         .toLowerCase()
@@ -373,7 +420,7 @@ export function Finance({
   );
   return (
     <div className="fin">
-      <Summary data={data} book={book} />
+      <Summary data={data} book={book} onMethod={method=>{setMethodFilter(method);setKind("Todos");focus("");query("");document.getElementById("flows12")?.scrollIntoView({behavior:"smooth"})}} />
       <div className="finTop">
         <section className="panel">
           <h2>Origen de las entradas</h2>
@@ -418,6 +465,7 @@ export function Finance({
                   key={p.name}
                   onClick={() => {
                     setKind("Salidas");
+                    setMethodFilter("Todos");
                     focus(p.name);
                     query("");
                     document
@@ -538,6 +586,12 @@ export function Finance({
             </button>
           ))}
         </div>
+        <label className="field">
+          Medio de pago
+          <select value={methodFilter} onChange={e=>setMethodFilter(e.target.value)}>
+            {["Todos",...cashMethods,"Sin identificar"].map(m=><option key={m}>{m}</option>)}
+          </select>
+        </label>
         <label className="field">
           Buscar
           <input

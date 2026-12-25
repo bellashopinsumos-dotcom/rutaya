@@ -1,0 +1,14 @@
+import assert from "node:assert/strict";
+import {empty} from "./model";
+import {ledger,methodBalances} from "./finance";
+const sale=(id:string,method:string,total:number,status="Confirmada",type="Venta")=>({id,number:id,date:"2026-12-24",status,type,method,total,cost:0,customer:"",lines:[]});
+const trans=(id:string,type:string,amount:number,method:string,loan=false)=>({id,type,amount,method,loan,date:"2026-12-24",description:id,category:"Prueba"});
+const payment=(id:string,source:string,amount:number,method:string,voided?:string)=>({id,source,amount,method,voided,date:"2026-12-24",note:""});
+const data:any={...empty,sales:[sale("one","Efectivo",50000),sale("two","Nequi",95000),sale("credit","Crédito",120000),sale("canceled","Efectivo",200000,"Anulada"),sale("reserve","",100000,"Confirmada","Cotización")],transactions:[trans("egreso","Egreso",10000,"Efectivo"),trans("loan","Ingreso",25000,"Nequi",true),trans("unspecified","Egreso",7000,"Otro")],purchases:[{id:"purchase",number:"OC-1",date:"2026-12-24",status:"Recibido",supplier:"",method:"Contado",lines:[{qty:1,unitCost:30000}],expenses:[],allocation:"unit"}],payments:[payment("abono","credit",30000,"Nequi"),payment("anulado","credit",20000,"Efectivo","anulado"),payment("anticipo","reserve",15000,"Efectivo"),payment("pago","loan",5000,"Nequi")]};
+const book=ledger(data),rows=methodBalances(book.flows),row=(m:string)=>rows.find(r=>r.method===m)!;
+assert.deepEqual([row("Efectivo").income,row("Efectivo").out,row("Efectivo").balance],[65000,10000,55000]);
+assert.deepEqual([row("Nequi").income,row("Nequi").out,row("Nequi").balance],[150000,5000,145000]);
+assert.equal(row("Sin identificar").out,37000);
+assert.equal(rows.reduce((a,r)=>a+r.balance,0),book.income-book.out);
+assert.equal(methodBalances(ledger(empty).flows).find(r=>r.method==="Nequi")?.balance,0);
+console.log("Saldos por medio y conciliación total OK");
