@@ -731,7 +731,7 @@ function PaymentDocument({
               h(
                 "select",
                 { value: method, onChange: (e) => pick(e.target.value) },
-                ln
+                methods
                   .filter((m) => m !== "Crédito")
                   .map((m) => h("option", { key: m }, m)),
               ),
