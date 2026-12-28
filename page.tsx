@@ -814,7 +814,7 @@ function ScentEditor({p,set}:{p:Product,set:any}){
  <h3>ASTRÉON · Presentación en tienda</h3>
  <small>La foto del producto flota automáticamente. Usa un PNG o WebP con fondo transparente para que se vea el paisaje.</small>
  {['Portada','Selección de la casa'].map((title,i)=>{const k=i?'house':'hero';return <label key={k}><input style={{width:18,height:18}} type="checkbox" checked={s[k]!==false} onChange={e=>update({[k]:e.target.checked})}/> {title} · solo con existencias</label>})}
- <Field label="Fondo espacial"><select value={s.sky??''} onChange={e=>update({sky:e.target.value})}><option value="">Automático</option>{['Órbita violeta','Luna glacial','Océano azul','Aurora turquesa','Eclipse dorado'].map((t,i)=><option key={i} value={i}>{t}</option>)}</select></Field>
+ {(window as any).AstreonWorlds.editor(React.createElement,p,s,update)}
  <Field label="Consejo de uso"><textarea maxLength={900} placeholder="¿Para qué momento, ocasión o clima lo recomiendas?" value={s.tip||''} onChange={e=>update({tip:e.target.value})}/></Field>
  <small>Notas por etapa. Separa los ingredientes con comas. El primero define la imagen automática. Puedes subir otra foto para esa etapa.</small>
  {['Salida','Corazón','Fondo'].map((t,i)=>{const key='pic'+i;return <div key={t}><Field label={t}><input maxLength={100} placeholder={['Mango, limón','Lavanda','Vainilla'][i]} value={s['note'+i]??(p.olfactoryNotes||'').split(',')[i]?.trim()??''} onChange={e=>update({['note'+i]:e.target.value})}/></Field>
