@@ -40,7 +40,7 @@ begin
  end if;
  select * into cfg from astreon_private.config where id;
  if act='catalog' then
-   return jsonb_build_object('products',coalesce((select jsonb_agg((to_jsonb(c)-'photo'-'photo_hash') || jsonb_build_object('image',case when photo_hash<>'' then '/media/'||id||'/'||photo_hash else '' end) order by (stock>0) desc,name) from astreon_private.catalog c where active and price>0),'[]'::jsonb),'whatsapp',cfg.whatsapp,'synced',cfg.synced_at is not null,'syncLast',cfg.synced_at);
+   return jsonb_build_object('products',coalesce((select jsonb_agg((to_jsonb(c)-'photo'-'photo_hash') || jsonb_build_object('image',case when photo_hash<>'' then '/media/'||id||'/'||photo_hash else '' end) order by (stock>0) desc,name) from astreon_private.catalog c where active),'[]'::jsonb),'whatsapp',cfg.whatsapp,'synced',cfg.synced_at is not null,'syncLast',cfg.synced_at);
  elsif act='media' then
    select * into rowp from astreon_private.catalog where id=payload->>'id' and photo_hash=payload->>'hash' and active;
    if not found or rowp.photo='' then raise exception 'not_found'; end if;
@@ -94,7 +94,7 @@ begin
    insert into astreon_private.requests(kind,content) values('order',jsonb_build_object('customer',namev,'phone',phonev,'city',left(coalesce(payload->>'city',''),100),'note',left(coalesce(payload->>'note',''),500),'items',items,'total',total)) returning id into rid;
    return jsonb_build_object('id',rid,'total',total,'whatsapp',cfg.whatsapp);
  elsif act='admin' then
-   return jsonb_build_object('requests',coalesce((select jsonb_agg(to_jsonb(r) order by created desc) from (select * from astreon_private.requests order by created desc limit 500) r),'[]'::jsonb),'whatsapp',cfg.whatsapp,'syncLast',cfg.synced_at,'revision',cfg.revision,'published',(select count(*) from astreon_private.catalog where active and price>0),'available',(select count(*) from astreon_private.catalog where active and price>0 and stock>0));
+   return jsonb_build_object('requests',coalesce((select jsonb_agg(to_jsonb(r) order by created desc) from (select * from astreon_private.requests order by created desc limit 500) r),'[]'::jsonb),'whatsapp',cfg.whatsapp,'syncLast',cfg.synced_at,'revision',cfg.revision,'published',(select count(*) from astreon_private.catalog where active),'available',(select count(*) from astreon_private.catalog where active and stock>0));
  elsif act='settings' then
    phonev:=regexp_replace(coalesce(payload->>'whatsapp',''),'[^0-9]','','g');
    if phonev<>'' and phonev !~ '^[0-9]{10,15}$' then raise exception 'invalid'; end if;
