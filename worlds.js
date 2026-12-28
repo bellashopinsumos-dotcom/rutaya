@@ -52,6 +52,7 @@
   const select=(label,value,onChange,opts)=>h('label',{style:{display:'grid',gap:5,fontWeight:600}},label,h('select',{value,onChange:e=>onChange(e.target.value),style:{width:'100%'}},opts));
   return h('div',{style:{display:'grid',gap:10,padding:12,border:'1px solid #d7d2e4',borderRadius:12}},
    h('strong',null,'Universo visual · '+worlds.length+' mundos'),
+   select('Para quién es el perfume',s.gender||'',v=>update({gender:v}),options([['','Sin clasificar'],['Hombre','Hombre'],['Mujer','Mujer'],['Unisex','Unisex']])),
    select('Familia olfativa',s.family||'',v=>update({family:v}),options([['','Automática según las notas y descripción'],...families])),
    select('Fondo espacial',s.sky??'',v=>update({sky:v}),options([['','Automático según familia'],...worlds.map(w=>[w.id,w.name])])),
    select('Iluminación',s.light||(s.sky!==''&&s.sky!=null?'natural':'auto'),v=>update({light:v}),options([['auto','Automática'],...light.map(x=>[x[0],x[1]])])),
