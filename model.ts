@@ -6,7 +6,7 @@ export type Sale={internalNote?:string;due?:string;cash?:number;historical?:bool
 export type Contact={id:string;type:"Cliente"|"Proveedor";name:string;document:string;phone:string;email:string;address:string;notes:string};
 export type Transaction={loan?:boolean;due?:string;id:string;date:string;type:"Ingreso"|"Egreso";category:string;description:string;amount:number;method:string};
 export type Movement={id:string;date:string;productId:string;kind:string;qty:number;note:string};
-export type State={payments?:Payment[];settings:{name:string;nit:string;phone:string;email:string;address:string;target:number;floor:number;rounding:number;roundMode:"nearest"|"up";prefix:string;receiptNote:string;logo:string};products:Product[];purchases:Purchase[];sales:Sale[];contacts:Contact[];transactions:Transaction[];movements:Movement[];audit:{date:string;event:string}[]};
+export type State={payments?:Payment[];settings:{astreonSync?:string;name:string;nit:string;phone:string;email:string;address:string;target:number;floor:number;rounding:number;roundMode:"nearest"|"up";prefix:string;receiptNote:string;logo:string};products:Product[];purchases:Purchase[];sales:Sale[];contacts:Contact[];transactions:Transaction[];movements:Movement[];audit:{date:string;event:string}[]};
 export const empty:State={settings:{name:"Mi Negocio ERP",nit:"",phone:"",email:"",address:"",target:42,floor:40,rounding:1000,roundMode:"nearest",prefix:"V",receiptNote:"Gracias por tu compra.",logo:""},products:[],purchases:[],sales:[],contacts:[],transactions:[],movements:[],audit:[]};
 export const uid=()=>crypto.randomUUID();
 export const today=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"America/Bogota",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());

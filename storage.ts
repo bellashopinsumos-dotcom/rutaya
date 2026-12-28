@@ -1,4 +1,5 @@
 import type { State } from "./model";
+import { astreonQueue } from "./astreon-sync";
 
 type RecordV1 = { state: State; revision: number };
 let database: Promise<IDBDatabase> | null = null;
@@ -176,23 +177,26 @@ export async function createQR() {
 }
 export async function read() {
   active = await binding();
-  if (!active) return readLocal();
+  if (!active) { const result=await readLocal(); astreonQueue(result.state,result.revision); return result; }
   const result = await pull(active);
   if (!result.state)
     throw Error("La nube no devolvió datos. Vuelve a intentar.");
+  astreonQueue(result.state,result.revision);
   return { ...result, user: "Nube privada" };
 }
 export async function changes(revision: number) {
   if (!active) return;
   const r = await pull(active, revision);
+  if(r.state) astreonQueue(r.state,r.revision);
   return r.state ? r : undefined;
 }
 export async function write(payload: State, revision: number, backup = false) {
   const s = await binding();
   if (s !== active)
     throw Error("Se cambió el dispositivo vinculado. Recarga la página.");
-  if (!s) return writeLocal(payload, revision, backup);
-  if (backup)
+  if (s&&backup)
     throw Error("La importación manual está bloqueada para proteger la nube.");
-  return push(s, payload, revision);
+  const result=s?await push(s,payload,revision):await writeLocal(payload,revision,backup);
+  astreonQueue(payload,result.revision);
+  return result;
 }
