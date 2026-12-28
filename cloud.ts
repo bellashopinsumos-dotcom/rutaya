@@ -5,7 +5,7 @@ const hex = (u: Uint8Array) =>
   Array.from(u, (b) => b.toString(16).padStart(2, "0")).join("");
 const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 const enc = new TextEncoder();
-const hash = async (s: string) =>
+export const hash = async (s: string) =>
   hex(
     new Uint8Array(
       await crypto.subtle.digest("SHA-256", enc.encode("rutaya-access:" + s)),

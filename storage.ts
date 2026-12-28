@@ -1,5 +1,5 @@
 import type { State } from "./model";
-import { astreonQueue } from "./astreon-sync";
+import { astreonQueue, setAstreonAccess } from "./astreon-sync";
 
 type RecordV1 = { state: State; revision: number };
 let database: Promise<IDBDatabase> | null = null;
@@ -105,7 +105,7 @@ export async function previousCopy() {
   });
 }
 
-import { makeSecret, pairing, pull, push, redeem } from "./cloud";
+import { makeSecret, pairing, pull, push, redeem, hash } from "./cloud";
 let active = "";
 export function linked() {
   return !!active;
@@ -177,6 +177,7 @@ export async function createQR() {
 }
 export async function read() {
   active = await binding();
+  setAstreonAccess(active ? await hash(active) : "");
   if (!active) { const result=await readLocal(); astreonQueue(result.state,result.revision); return result; }
   const result = await pull(active);
   if (!result.state)

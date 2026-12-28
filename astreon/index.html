@@ -105,12 +105,13 @@ header{isolation:auto;mix-blend-mode:screen}.scene .shade{background-image:linea
 <p id="shop-results" aria-live="polite"></p><div class="shop-grid" id="shop-grid"><div class="shop-empty"><p>Cargando catálogo…</p></div></div>
 </section>
 <section id=inspiration><div class=label>Universo olfativo</div><h2>Inspiración estelar</h2><p style="color:#614f48">Explora los aromas de nuestros mundos. Consulta el catálogo para conocer las fragancias disponibles.</p><div class=grid><a id="card0" href="#s0" data-detail="0"><div class="photo p0"><i class=flacon></i></div><h3>212 VIP Black</h3>Carolina Herrera · 100 ml</a><a id="card1" href="#s1" data-detail="1"><div class="photo p1"><i class=flacon></i></div><h3>Hawas Ice</h3>Rasasi · 100 ml</a><a id="card2" href="#s2" data-detail="2"><div class="photo p2"><i class=flacon></i></div><h3>9AM Dive</h3>Afnan · 100 ml</a><a id="card3" href="#s3" data-detail="3"><div class="photo p3"><i class=flacon></i></div><h3>Le Male</h3>Jean Paul Gaultier · 125 ml</a><a id="card4" href="#s4" data-detail="4"><div class="photo p4"><i class=flacon></i></div><h3>Asad Bourbon</h3>Lattafa · 100 ml</a></div></section>
-<footer><a href="#hero" class=brand aria-label=Inicio><i></i><i></i></a><button onclick="about()">Nuestra esencia</button><p>Astréon de Parfum · Popayán, Colombia.</p><a class="shop-footer-link" href="https://astreon-estelar-28.blissfulberet4.chatgpt.site/admin">Administración</a></footer><div id="shop-toast" class="shop-toast" role="status" hidden></div>
+<footer><a href="#hero" class=brand aria-label=Inicio><i></i><i></i></a><button onclick="about()">Nuestra esencia</button><p>Astréon de Parfum · Popayán, Colombia.</p><a class="shop-footer-link" href="../?v=20#tienda">Administración</a></footer><div id="shop-toast" class="shop-toast" role="status" hidden></div>
 <dialog><button id=close class=circle aria-label=Cerrar onclick="d.close()">×</button><div id=inside></div></dialog>
 <script>
 const P=[{"name":"212 VIP Black","type":"Carolina Herrera","desc":"Absenta, lavanda y vainilla negra. Una estela dulce y especiada para después del atardecer.","notes":["Absenta","Lavanda","Vainilla negra"],"ed":"Eau de parfum","ml":100,"world":"Órbita violeta"},{"name":"Hawas Ice","type":"Rasasi","desc":"Manzana y cítricos sobre un fondo de almizcle. Una sensación fría y limpia desde la primera nota.","notes":["Manzana","Ciruela","Almizcle"],"ed":"Eau de parfum","ml":100,"world":"Luna glacial"},{"name":"9AM Dive","type":"Afnan","desc":"Menta y limón abren paso a la manzana y el cedro. Un aroma fresco con fondo amaderado.","notes":["Limón","Manzana","Cedro"],"ed":"Eau de parfum","ml":100,"world":"Océano azul"},{"name":"Le Male","type":"Jean Paul Gaultier","desc":"El contraste entre menta fresca, lavanda y la calidez de la vainilla en el clásico frasco marinero.","notes":["Menta","Lavanda","Vainilla"],"ed":"Eau de toilette","ml":125,"world":"Aurora boreal"},{"name":"Asad Bourbon","type":"Lattafa","desc":"Pimienta rosa y cacao se funden con vainilla en una fragancia cálida y envolvente.","notes":["Pimienta rosa","Cacao","Vainilla"],"ed":"Eau de parfum","ml":100,"world":"Eclipse de ámbar"}],$=s=>document.querySelector(s),d=$('dialog'),money=n=>'$'+n.toLocaleString('es-CO'),paths={search:'M19 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0M17 16l5 6',heart:'M12 21C-7 9 6 -2 12 6C18 -2 31 9 12 21Z',bag:'M4 8h16l1 14H3ZM8 10V6a4 4 0 0 1 8 0v4',right:'M3 12h18m-7-7 7 7-7 7',left:'M21 12H3m7-7-7 7 7 7'},icon=(k,on=false)=>'<svg viewBox="0 0 24 24"><path fill="'+(on?'currentColor':'none')+'" d="'+paths[k]+'"/></svg>'
 document.querySelectorAll('[data-icon]').forEach(b=>b.insertAdjacentHTML('afterbegin',icon(b.dataset.icon)))
-let idx=0,cart=Array(5).fill(0),fav=Array(5).fill(false),start,reduce=matchMedia('(prefers-reduced-motion:reduce)').matches
+let idx=0,cart=Array(5).fill(0),fav=Array(5).fill(false),start,reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;try{let savedMotion=localStorage.getItem('astreon-motion');if(savedMotion==='play')reduce=false;if(savedMotion==='pause')reduce=true}catch{}
+document.body.classList.toggle('motion-opt-in',!reduce);document.body.classList.toggle('motion-paused',reduce);
 try{[cart,fav]=JSON.parse(localStorage.astrCinco)}catch{}
 function save(){try{localStorage.astrCinco=JSON.stringify([cart,fav])}catch{}}
 save()
@@ -157,16 +158,17 @@ function syncOrbit(n){$("#orbit").className="p"+n;if(n!==idx && document.getElem
  }
  setTimeout(()=>fx.remove(),1450)
 }
+function orbitVisible(){const r=document.getElementById('orbit').getBoundingClientRect();return r.top<innerHeight*.8&&r.bottom>innerHeight*.2}
 let playing=!reduce, timer
-function cycle(){clearTimeout(timer);$('#auto').textContent=playing?'Ⅱ':'▶';$('#auto').setAttribute('aria-label',playing?'Pausar carrusel':'Reproducir carrusel');if(playing)timer=setTimeout(()=>{if(!d.open&&!document.hidden&&scrollY<100)show(idx+1);cycle()},7400)}
+function cycle(){clearTimeout(timer);$('#auto').textContent=playing?'Ⅱ':'▶';$('#auto').setAttribute('aria-label',playing?'Pausar carrusel':'Reproducir carrusel');if(playing)timer=setTimeout(()=>{if(!reduce&&!d.open&&!document.hidden&&(scrollY<100||orbitVisible()))show(idx+1);cycle()},7400)}
 $('#auto').onclick=()=>{playing=!playing;cycle()};cycle()
 document.addEventListener('pointerdown',cycle)
 $('#orbit').ontouchstart=$('#hero').ontouchstart;$('#orbit').ontouchend=$('#hero').ontouchend
 document.querySelectorAll('.pick').forEach(b=>b.onclick=e=>{if(+b.dataset.go===idx){e.stopPropagation();detail(idx)}})
 
 d.addEventListener('click',e=>{if(e.target===d&&e.clientX<d.getBoundingClientRect().left)d.close()})
-document.querySelectorAll('.tabs a').forEach(a=>a.addEventListener('click',()=>{playing=false;cycle()}))
-document.querySelectorAll('.arrows button:not(#auto)').forEach(a=>a.addEventListener('click',()=>{playing=false;cycle()}))
+document.querySelectorAll('.tabs a').forEach(a=>a.addEventListener('click',()=>{playing=!reduce;cycle()}))
+document.querySelectorAll('.arrows button:not(#auto)').forEach(a=>a.addEventListener('click',()=>{playing=!reduce;cycle()}))
 const orbitEl=$('#orbit'), heroEl=$('#hero'), meter=document.createElement('i')
 meter.id='meter';$('.controls').append(meter)
 let tick
@@ -210,7 +212,7 @@ function comet(){
 orbitEl.className='p'+idx
 if(!reduce&&'IntersectionObserver' in window){
  const stage=$('.showcase');stage.classList.add('fold')
- new IntersectionObserver(([e])=>{if(e.intersectionRatio>.32)stage.classList.remove('fold');else if(!e.isIntersecting)stage.classList.add('fold')},{threshold:[0,.35]}).observe(stage)
+ new IntersectionObserver(([e],observer)=>{if(e.isIntersecting){stage.classList.remove('fold');observer.disconnect()}},{threshold:[0,.05]}).observe(stage)
 }
 const oldCycle=cycle;cycle=function(){oldCycle();elapsed()}
 cycle();comet()
@@ -218,4 +220,4 @@ document.addEventListener('visibilitychange',cycle);d.addEventListener('close',c
 const goUp=document.createElement('button');goUp.id='up';goUp.className='circle';goUp.setAttribute('aria-label','Volver al inicio');goUp.textContent='↑';goUp.hidden=true;document.body.append(goUp);goUp.onclick=()=>heroEl.scrollIntoView()
 let near=true
 addEventListener('scroll',()=>{goUp.hidden=scrollY<heroEl.clientHeight*.85;if(near!==(scrollY<100)){near=!near;cycle()}},{passive:true})
-</script><script src="./store.js?v=3"></script></html>
+</script><script src="./store.js?v=4"></script></html>
