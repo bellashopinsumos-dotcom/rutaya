@@ -24,7 +24,8 @@ alter table astreon_private.rate_limit enable row level security;
 grant select,insert,update,delete on all tables in schema astreon_private to service_role;
 grant usage on schema rutaya_private to service_role;
 grant select(owner_hash,rev) on rutaya_private.vault to service_role;
-create function public.astreon_backend_v1(act text, proof text default '', payload jsonb default '{}'::jsonb)
+alter table astreon_private.catalog add column if not exists styling jsonb not null default '{}'::jsonb;
+create or replace function public.astreon_backend_v1(act text, proof text default '', payload jsonb default '{}'::jsonb)
 returns jsonb language plpgsql security invoker set search_path = '' as $$
 declare
  cfg astreon_private.config%rowtype;
@@ -56,6 +57,7 @@ begin
    select p->>'id',left(coalesce(p->>'sku',''),100),left(p->>'name',160),left(coalesce(p->>'brand',''),120),p->>'line',left(coalesce(p->>'category',''),80),left(coalesce(p->>'size',''),60),left(coalesce(p->>'description',''),1500),left(coalesce(p->>'notes',''),700),coalesce((p->>'price')::bigint,0),coalesce((p->>'stock')::int,0),coalesce((p->>'active')::boolean,false)
    from jsonb_array_elements(payload->'products') p
    on conflict(id) do update set sku=excluded.sku,name=excluded.name,brand=excluded.brand,line=excluded.line,category=excluded.category,size=excluded.size,description=excluded.description,notes=excluded.notes,price=excluded.price,stock=excluded.stock,active=excluded.active,updated=now();
+   update astreon_private.catalog c set styling=p->'styling' from jsonb_array_elements(payload->'products') p where c.id=p->>'id' and jsonb_typeof(p->'styling')='object' and c.styling is distinct from p->'styling';
    update astreon_private.catalog c set active=false,stock=0,updated=now() where not exists(select 1 from jsonb_array_elements(payload->'products') p where p->>'id'=c.id);
    update astreon_private.config set revision=vrev,synced_at=now() where id;
    return jsonb_build_object('ok',true,'count',jsonb_array_length(payload->'products'),'revision',vrev,'photos',coalesce((select jsonb_object_agg(id,photo_hash) from astreon_private.catalog),'{}'::jsonb));
@@ -114,3 +116,4 @@ begin
 end $$;
 revoke all on function public.astreon_backend_v1(text,text,jsonb) from public,anon,authenticated;
 grant execute on function public.astreon_backend_v1(text,text,jsonb) to service_role;
+

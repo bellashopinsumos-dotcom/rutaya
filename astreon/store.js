@@ -10,15 +10,73 @@ function catalogMatches(p,q,line,category){if(line&&p.line!==line||category&&p.c
 try{shop.cart=JSON.parse(localStorage.getItem('astreon_cart_v1')||'{}');shop.favorites=JSON.parse(localStorage.getItem('astreon_favs_v1')||'[]')}catch{}
 function saveShop(){try{localStorage.setItem('astreon_cart_v1',JSON.stringify(shop.cart));localStorage.setItem('astreon_favs_v1',JSON.stringify(shop.favorites))}catch{}let count=Object.values(shop.cart).reduce((a,b)=>a+Number(b||0),0);$shop('qty').textContent=count;$shop('shop-count').textContent=count}
 const getProduct=id=>shop.products.find(p=>p.id===id);
-const img=p=>'<div class="shop-image">'+(p.image?'<img loading="lazy" src="'+esc(apiUrl(p.image))+'" alt="'+esc(p.name)+'">':'<div class="placeholder">ASTRÉON<br><small>Sin foto</small></div>')+'</div>';
+let heroes=[],houseList=[],oi=0,last=''
+const black=p=>/212.*vip.*black/i.test(p.name)
+const world=p=>String(p.styling?.sky??'').match(/^[0-4]$/)?Number(p.styling.sky):black(p)?0:/creed/i.test(p.name)?1:/layton/i.test(p.name)?2:p.name.length%5
+const titleOf=p=>p.name.replace(new RegExp('^'+(p.brand||'').replace(/[^a-z0-9 ]/gi,'_')+' +','i'),'')||p.name
+function bottle(p){
+ if(p.image)return '<i class="flacon custom"><img src="'+esc(apiUrl(p.image))+'" alt=""></i>'
+ if(black(p))return '<i class="flacon p0"></i>'
+ return '<i class="flacon custom emblem"><b>✧<small>ASTRÉON</small></b></i>'
+}
+const img=p=>'<div class="shop-image p'+world(p)+'">'+bottle(p)+'</div>'
+const ingredients=['absenta','lavanda','vainilla','manzana','ciruela','almizcle','limon','cedro','menta','pimienta rosa','cacao']
+function pyramid(p,full=false){
+ const s=p.styling||{},old=p.notes?p.notes.split(','):black(p)?['Absenta','Lavanda','Vainilla negra']:[]
+ let notes=['Salida','Corazón','Fondo'].map((label,i)=>{
+ const name=(s['note'+i]??old[i]??'').trim();if(!name)return ''
+ const key=norm(name.split(',')[0]),n=ingredients.findIndex(x=>key.startsWith(x)),pic=s['pic'+i]
+ let art=n<0?'<i class="symbol">'+({mango:'🥭',rosa:'🌹',naranja:'🍊',fresa:'🍓',coco:'🥥',piña:'🍍',pina:'🍍',cereza:'🍒',durazno:'🍑',pera:'🍐'}[key]||'✦')+'</i>':'<i style="--posX:'+n%4*100/3+'%;--posY:'+Math.floor(n/4)*100/3+'%"></i>'
+ if(key==='mango')art='<i class="mango"><svg viewBox="0 0 100 100"><path fill="#ea7621" d="M48 19C83 11 96 52 69 75S16 91 13 72Q12 64 24 48Q28 24 48 19"/><path fill="#ffbd36" d="M76 32Q89 82 26 85Q63 71 76 32"/><path fill="#ce3528" d="M29 47Q39 8 69 25Q44 24 29 47"/><path fill="#8eaf40" d="M54 22Q31 -4 9 24Q24 32 54 22"/></svg></i>'
+ if(/^data:image\/(webp|png|jpeg);base64,[a-z0-9+/=]+$/i.test(pic))art='<i class="symbol"><img src="'+esc(pic)+'" alt=""></i>'
+ return '<button '+(full?'data-phase="'+i+'" aria-pressed="false"':'data-product="'+esc(p.id)+'"')+'><span>'+art+'<small>'+label+'</small><strong>'+esc(full?name:name.split(',')[0])+'</strong></span></button>'
+ }).join('')
+ return notes?'<div class="notes">'+notes+'</div>':''
+}
+function show(i){
+ if(!heroes.length)return
+ let n=(i+heroes.length)%heroes.length
+ if(idx!==n&&!reduce){comet();burst('#ffe4bc')}
+ idx=n;document.querySelectorAll('.scene').forEach((s,j)=>{s.classList.toggle('active',idx===j);s.inert=j!==idx})
+ $('.count').textContent=(idx+1)+' / '+heroes.length
+}
+function orbitMove(n){
+ if(!houseList.length)return
+ const count=houseList.length;oi=(n+count)%count
+ let p=houseList[oi];orbitEl.className='p'+world(p);$('#house').textContent=p.brand;$('#chosen').textContent=titleOf(p)
+ document.querySelectorAll('.pick').forEach((el,i)=>{
+ const half=Math.floor(count/2),x=(i-oi+count+half)%count-half,a=Math.abs(x)
+ el.hidden=a>2;el.tabIndex=a>2?-1:0
+ el.style.cssText='--pos:'+x+';--dist:'+a+';--size:'+([1,.66,.48][a]||.4)+';--z:'+(4-a)+';--light:'+([1,.85,.65][a]||.4)
+ el.setAttribute('aria-pressed',i===oi)
+ el.onclick=()=>i===oi?shopDetail(houseList[i].id):orbitMove(i)
+ })
+}
+function syncHeroAvailability(){
+ const live=shop.products.filter(p=>p.stock>0),sig=JSON.stringify(live)
+ if(last===sig)return
+ last=sig;heroes=live.filter(p=>p.styling?.hero!==false);houseList=live.filter(p=>p.styling?.house!==false)
+ $('.controls').hidden=heroes.length<2;orbitEl.hidden=!houseList.length
+ $('#sky').innerHTML=heroes.map(p=>{
+ const ref=' data-product="'+esc(p.id)+'"'
+ return '<article class="scene p'+world(p)+'"><div class=art></div><div class=shade></div>'+bottle(p)+'<button class=focusBottle '+ref+' aria-label="'+esc(p.name)+'"></button><div class=copy><div class=label>'+esc(p.brand)+'</div><h1>'+esc(titleOf(p))+'</h1><div class=spec>'+lineLabel(p.line)+'</div><p>'+esc(p.description||(black(p)?'Absenta, lavanda y vainilla negra. Una estela dulce y especiada para después del atardecer.':''))+'</p>'+pyramid(p)+'<div class=actions><button class=cta '+ref+'>Ver fragancia ⟶</button><button class=primaryBuy data-add="'+esc(p.id)+'" aria-label="Agregar a la bolsa">'+icon('bag')+'</button><button class=circle data-fav="'+esc(p.id)+'" aria-label="Favorito">'+icon('heart',shop.favorites.includes(p.id))+'</button></div></div></article>'
+ }).join('')||'<article class="scene active p0"><div class=art></div><div class=copy><h1>ASTRÉON</h1><a class=cta href="#collection">Explorar tienda</a></div></article>'
+ $('.showcase').querySelectorAll('.pick').forEach(b=>b.remove())
+ $('.showcase').insertAdjacentHTML('beforeend',houseList.map(p=>'<button class="pick p'+world(p)+'" aria-label="'+esc(p.name)+'">'+bottle(p)+'</button>').join(''))
+ show(idx);orbitMove(oi)
+}
+document.addEventListener('click',e=>{
+ let b=e.target.closest('[data-phase]');if(!b)return
+ let active=b.getAttribute('aria-pressed')!=='true'
+ d.querySelectorAll('[data-phase]').forEach(el=>el.setAttribute('aria-pressed',el===b&&active))
+ const art=d.querySelector('.shop-image'),old=art.querySelector('.macro');old?.remove()
+ art.classList.toggle('explore',active)
+ if(active){let node=b.querySelector('i').cloneNode(true);node.classList.add('macro');art.append(node)}
+})
+
 const displayPrice=p=>p.price>0?fmt(p.price):'Consultar precio';
-const status=p=>p.stock>0?'Disponible · '+p.stock+' '+(p.stock===1?'unidad':'unidades'):'Agotado';
+const status=p=>p.stock>0?'':'Agotado';
 const lineLabel=l=>l==='Original premium'?'Línea premium · Original':'Línea accesible · 1.1';
-function heroMatches(i){const n=norm(P[i].name);return shop.products.filter(p=>norm(p.name)===n||n.length>3&&norm(p.name).includes(n))}
-function matchHero(i){return heroMatches(i).find(p=>Number(p.stock)>0)}
-function heroIndices(){return P.map((_,i)=>i).filter(i=>!heroMatches(i).length||!!matchHero(i))}
-function selectHero(i){const allowed=heroIndices(),n=((i%P.length)+P.length)%P.length;if(!allowed.length)return null;if(allowed.includes(n))return n;const step=i<idx?-1:1;for(let k=1;k<=P.length;k++){let j=(n+step*k+P.length*2)%P.length;if(allowed.includes(j))return j}return allowed[0]}
-function syncHeroAvailability(){const allowed=heroIndices();document.querySelectorAll('.tabs a,.pick,#inspiration .grid a').forEach((el)=>{const id=el.dataset.go??el.dataset.detail??el.getAttribute('href')?.match(/#s(\d+)$/)?.[1];if(id!=null)el.hidden=!allowed.includes(Number(id))});const orbit=$shop('orbit'),inspiration=$shop('inspiration');orbit.hidden=!allowed.length;inspiration.hidden=!allowed.length;let fallback=$shop('hero-stock-empty');if(!fallback){fallback=document.createElement('div');fallback.id='hero-stock-empty';fallback.innerHTML='<h1>ASTRÉON DE PARFUM</h1><p>Descubre nuestro universo olfativo.</p><a class="cta" href="#collection">Explorar catálogo</a>';document.getElementById('hero').append(fallback)}fallback.hidden=!!allowed.length;document.querySelector('#hero .controls').hidden=!allowed.length;if(!allowed.length){document.querySelectorAll('.scene').forEach(s=>{s.classList.remove('active');s.inert=true});return}show(allowed.includes(idx)?idx:allowed[0])}
 function renderShop(){
  const lines=['','Importada 1.1','Original premium'];if(!lines.includes(shop.line))shop.line='';
  $shop('shop-lines').innerHTML=lines.map(l=>'<button class="shop-pill" data-line="'+esc(l)+'" aria-pressed="'+(shop.line===l)+'">'+(l?l==='Original premium'?'Línea premium':'Línea accesible':'Todas')+'</button>').join('');
@@ -36,7 +94,7 @@ function renderShop(){
 async function loadShop(){try{let r=await fetch(apiUrl('/api/catalog'),{cache:'no-store'});if(!r.ok)throw Error();let data=await r.json();shop.products=data.products;shop.whatsapp=data.whatsapp;shop.loaded=true;shop.synced=data.synced;syncHeroAvailability();for(const id of Object.keys(shop.cart)){const p=getProduct(id);if(!p||!p.stock||!p.price)delete shop.cart[id];else shop.cart[id]=Math.min(p.stock,Math.max(0,Number(shop.cart[id])||0))}const oldCat=$shop('shop-category').value;const cats=[...new Set(shop.products.map(p=>p.category).filter(Boolean))].sort();$shop('shop-category').innerHTML='<option value="">Todas las categorías</option>'+cats.map(c=>'<option>'+esc(c)+'</option>').join('');$shop('shop-category').value=cats.includes(oldCat)?oldCat:'';renderShop();saveShop()}catch{$shop('shop-grid').innerHTML='<div class="shop-empty"><p>No se pudo cargar el catálogo. <button class="shop-pill" onclick="loadShop()">Reintentar</button></p></div>'}}
 function addProduct(id,delta=1,open=false){let p=getProduct(id);if(!p)return;if(!p.price){interestBox(p.line,p.name);return}let v=(Number(shop.cart[id])||0)+delta;if(v>p.stock){toast('No hay más unidades disponibles.');return}if(v<=0)delete shop.cart[id];else shop.cart[id]=v;saveShop();if(open)bag();else toast('Fragancia agregada a tu bolsa')}
 let toastTimer;function toast(msg){let el=$shop('shop-toast');el.textContent=msg;el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,2300)}
-function shopDetail(id){let p=getProduct(id);if(!p)return;if(!(Number(p.stock)>0)&&!nameMatches(p,searchQuery())){shopCatalog();return}panel(img(p)+'<h2>'+esc(p.name)+'</h2><small>'+esc(p.brand)+' · '+esc(lineLabel(p.line))+'</small><p style="margin:14px 0">'+esc(p.description||'')+'</p><div class="shop-tags">'+[p.size,p.category,...String(p.notes||'').split(',')].filter(Boolean).map(n=>'<span>'+esc(n.trim())+'</span>').join('')+'</div><div class="row"><strong>'+displayPrice(p)+'</strong><span class="stock-chip shop-stock '+(p.stock?'':'out')+'">'+status(p)+'</span></div><button class="shop-action" data-add="'+esc(p.id)+'" '+(!p.stock||!p.price?'disabled':'')+'>Agregar a la bolsa</button><button class="shop-action shop-secondary" data-fav="'+esc(p.id)+'">'+(shop.favorites.includes(p.id)?'Quitar favorito':'Guardar favorito')+'</button>')}
+function shopDetail(id){let p=getProduct(id);if(!p)return;if(!(Number(p.stock)>0)&&!nameMatches(p,searchQuery())){shopCatalog();return}panel('<div class=cinema>'+img(p)+'<h2>'+esc(p.name)+'</h2><small>'+esc(p.brand)+' · '+esc(lineLabel(p.line))+'</small><p style="margin:14px 0">'+esc(p.description||(black(p)?'Absenta, lavanda y vainilla negra. Una estela dulce y especiada para después del atardecer.':''))+'</p>'+pyramid(p,true)+(p.styling?.tip?'<h3>Consejo de uso</h3><p style="white-space:pre-line;margin:10px 0">'+esc(p.styling.tip)+'</p>':'')+'<div class="shop-tags">'+[p.size,p.category].filter(Boolean).map(n=>'<span>'+esc(n.trim())+'</span>').join('')+'</div><div class="row"><strong>'+displayPrice(p)+'</strong><span class="stock-chip shop-stock '+(p.stock?'':'out')+'">'+status(p)+'</span></div><button class="shop-action" data-add="'+esc(p.id)+'" '+(!p.stock||!p.price?'disabled':'')+'>Agregar a la bolsa</button><button class="shop-action shop-secondary" data-fav="'+esc(p.id)+'">'+(shop.favorites.includes(p.id)?'Quitar favorito':'Guardar favorito')+'</button></div>')}
 function shopCatalog(){d.close();$shop('collection').scrollIntoView({behavior:reduce?'auto':'smooth'})}
 function bag(){let items=Object.entries(shop.cart).map(([id,qty])=>({p:getProduct(id),qty})).filter(i=>i.p&&i.qty>0),sum=items.reduce((s,i)=>s+i.qty*i.p.price,0);panel('<h2>Tu bolsa</h2><small>Pedido en pesos colombianos</small>'+items.map(({p,qty})=>'<div class="row shop-cart-row">'+img(p)+'<div><strong>'+esc(p.name)+'</strong><div class="shop-muted">'+esc(p.line)+' · '+fmt(p.price*qty)+'</div></div><div class="actions"><button aria-label="Restar" data-dec="'+esc(p.id)+'">−</button>'+qty+'<button aria-label="Sumar" data-inc="'+esc(p.id)+'">+</button></div></div>').join('')+(items.length?'<div class="row">Subtotal <strong>'+fmt(sum)+'</strong></div><p class="shop-muted">La entrega y el pago se coordinan al confirmar tu pedido.</p><button class="shop-action" onclick="checkoutShop()">Solicitar pedido</button>':'<p style="margin-top:20px">Tu bolsa está vacía.</p>')+'<button class="shop-action shop-secondary" onclick="shopCatalog()">Seguir explorando</button>')}
 function checkoutShop(){panel('<h2>Tu pedido</h2><p>Déjanos tus datos para confirmar la disponibilidad, el pago y la entrega.</p><form id="order-form" class="shop-form"><label>Nombre<input class="shop-field" name="customer" required autocomplete="name" maxlength="120"></label><label>WhatsApp o teléfono<input class="shop-field" name="phone" required autocomplete="tel" inputmode="tel" maxlength="25"></label><label>Ciudad<input class="shop-field" name="city" autocomplete="address-level2" maxlength="100"></label><label>Observaciones (opcional)<textarea class="shop-field" name="note" maxlength="500"></textarea></label><p class="shop-muted">Tus datos se usarán únicamente para gestionar esta solicitud de compra.</p><p class="shop-error" id="order-error" role="alert"></p><button class="shop-action" type="submit">Enviar solicitud</button><button class="shop-action shop-secondary" type="button" onclick="bag()">Volver a la bolsa</button></form>');$shop('order-form').onsubmit=async e=>{e.preventDefault();let form=e.currentTarget,b=form.querySelector('button[type=submit]');b.disabled=true;b.textContent='Enviando…';try{let payload=Object.fromEntries(new FormData(form));payload.items=Object.entries(shop.cart).filter(([id,n])=>n>0).map(([id,qty])=>({id,qty}));let r=await fetch(apiUrl('/api/order'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),data=await r.json();if(!r.ok)throw Error(data.error);shop.cart={};saveShop();let link=data.whatsapp?'https://wa.me/'+data.whatsapp+'?text='+encodeURIComponent('Hola ASTRÉON, acabo de solicitar el pedido '+data.id.slice(0,8).toUpperCase()+'. Total '+fmt(data.total)+'.') :'';panel('<h2>Solicitud recibida</h2><p>Referencia: <strong>'+esc(data.id.slice(0,8).toUpperCase())+'</strong></p><p style="margin-top:15px">Te contactaremos para confirmar tu pedido. No se ha realizado ningún cobro.</p>'+(link?'<a class="shop-action" href="'+esc(link)+'" target="_blank" rel="noopener">Continuar por WhatsApp</a>':'')+'<button class="shop-action shop-secondary" onclick="shopCatalog()">Volver al catálogo</button>')}catch(e){$shop('order-error').textContent=e.message||'Intenta nuevamente.';b.disabled=false;b.textContent='Enviar solicitud'}}}
@@ -46,7 +104,7 @@ function interestBox(line='Original premium',fragrance=''){
 }
 function searchBox(){shop.line='';$shop('shop-category').value='';renderShop();shopCatalog();$shop('shop-search').focus()}
 function favorites(){let list=shop.products.filter(p=>Number(p.stock)>0&&shop.favorites.includes(p.id));panel('<h2>Favoritos</h2>'+(list.length?list.map(p=>'<button class="row result" data-product="'+esc(p.id)+'">'+img(p)+'<span>'+esc(p.name)+'</span>'+displayPrice(p)+'</button>').join(''):'<p>Guarda tus fragancias favoritas desde el catálogo.</p>')+'<button class="shop-action" onclick="shopCatalog()">Explorar catálogo</button>')}
-document.addEventListener('click',e=>{let el=e.target.closest('[data-line],[data-product],[data-add],[data-fav],[data-inc],[data-dec],[data-inquire]');if(!el)return;const v=el.dataset;if('line'in v){shop.line=v.line;$shop('shop-search').value='';$shop('shop-category').value='';renderShop();if(el.classList.contains('line-world'))$shop('shop-lines').scrollIntoView({behavior:reduce?'auto':'smooth',block:'start'})}else if(v.inquire){let p=getProduct(v.inquire);if(p)interestBox(p.line,p.name)}else if(v.product)shopDetail(v.product);else if(v.add)addProduct(v.add,1);else if(v.inc)addProduct(v.inc,1,true);else if(v.dec)addProduct(v.dec,-1,true);else if(v.fav){shop.favorites=shop.favorites.includes(v.fav)?shop.favorites.filter(id=>id!==v.fav):[...shop.favorites,v.fav];saveShop();renderShop();if(d.open)shopDetail(v.fav)}});
+document.addEventListener('click',e=>{let el=e.target.closest('[data-line],[data-product],[data-add],[data-fav],[data-inc],[data-dec],[data-inquire]');if(!el)return;const v=el.dataset;if('line'in v){shop.line=v.line;$shop('shop-search').value='';$shop('shop-category').value='';renderShop();if(el.classList.contains('line-world'))$shop('shop-lines').scrollIntoView({behavior:reduce?'auto':'smooth',block:'start'})}else if(v.inquire){let p=getProduct(v.inquire);if(p)interestBox(p.line,p.name)}else if(v.product)shopDetail(v.product);else if(v.add)addProduct(v.add,1);else if(v.inc)addProduct(v.inc,1,true);else if(v.dec)addProduct(v.dec,-1,true);else if(v.fav){shop.favorites=shop.favorites.includes(v.fav)?shop.favorites.filter(id=>id!==v.fav):[...shop.favorites,v.fav];saveShop();renderShop();document.querySelectorAll('.scene [data-fav]').forEach(b=>b.innerHTML=icon('heart',shop.favorites.includes(b.dataset.fav)));if(d.open)shopDetail(v.fav)}});
 ['shop-search','shop-category','shop-sort'].forEach(id=>$shop(id).addEventListener(id==='shop-search'?'input':'change',renderShop));
 const motionButtons=[];
 let userPaused=reduce;

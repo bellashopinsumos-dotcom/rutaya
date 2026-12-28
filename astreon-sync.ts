@@ -18,7 +18,7 @@ export function astreonQueue(data:State|undefined,revision:number,force=false){
  if(!force&&sent?.proof===access&&sent.revision>=ver)return;
  if(pending?.proof===access&&pending.revision>ver)return;
  const availability=reservations(data);
- const products=data.products.map(p=>({id:"ruta-"+String(p.id),sku:String(p.sku||""),name:String(p.name||""),brand:String(p.brand||""),category:String(p.category||""),size:String(p.size||""),description:String(p.description||""),notes:String(p.olfactoryNotes||""),line:p.astreonLine==="Original premium"?"Original premium":"Importada 1.1",price:Math.max(0,Math.round(Number(p.price)||0)),stock:p.active===false?0:Math.max(0,Math.floor(availability(p).free)),active:p.active!==false}));
+ const products=data.products.map(p=>({id:"ruta-"+String(p.id),sku:String(p.sku||""),name:String(p.name||""),brand:String(p.brand||""),category:String(p.category||""),size:String(p.size||""),description:String(p.description||""),styling:p.styling||{},notes:String(p.olfactoryNotes||""),line:p.astreonLine==="Original premium"?"Original premium":"Importada 1.1",price:Math.max(0,Math.round(Number(p.price)||0)),stock:p.active===false?0:Math.max(0,Math.floor(availability(p).free)),active:p.active!==false}));
  pending={proof:access,revision:ver,products,photos:data.products.map(p=>({id:"ruta-"+String(p.id),source:String(p.photo||"")}))};clearTimeout(timer);status("Actualizando catálogo…");timer=setTimeout(flush,100);
 }
 async function hash(s:string){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,"0")).join("")}

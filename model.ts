@@ -1,4 +1,4 @@
-export type Product={astreonLine?:"Importada 1.1"|"Original premium";olfactoryNotes?:string;id:string;name:string;sku:string;barcode:string;brand:string;category:string;description:string;size:string;photo:string;cost:number;price:number;stock:number;reserved:number;testers:number;damaged:number;minStock:number;active:boolean};
+export type Product={styling?:Record<string,any>;astreonLine?:"Importada 1.1"|"Original premium";olfactoryNotes?:string;id:string;name:string;sku:string;barcode:string;brand:string;category:string;description:string;size:string;photo:string;cost:number;price:number;stock:number;reserved:number;testers:number;damaged:number;minStock:number;active:boolean};
 export type Line={productId:string;qty:number;unitCost:number};
 export type Expense={id:string;label:string;amount:number};
 export type Purchase={method?:string;due?:string;id:string;number:string;date:string;supplier:string;status:"Pendiente"|"En tránsito"|"Recibido"|"Cancelado";lines:Line[];expenses:Expense[];allocation:"unit"|"value";notes:string;receivedAt?:string};
