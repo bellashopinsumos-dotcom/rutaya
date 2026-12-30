@@ -8,7 +8,7 @@ const ctx=vm.createContext({console,Map,Set,Math,Number,Object,JSON,
  X:a=>a.reduce((x,y)=>x+y,0),M:n=>String(n),yt:()=>'',Ue:()=>'2026-12-30',
  Et:(e,id)=>(e.payments||[]).filter(p=>p.source===id&&!p.voided).reduce((a,p)=>a+p.amount,0),
  Wc:()=>({total:0}),Va:p=>({total:p.lines.reduce((a,l)=>a+l.qty*l.unitCost,0)+p.expenses.reduce((a,l)=>a+l.amount,0)})});
-vm.runInContext(slice('const FUNDING_LABELS=', 'function FundingField(')+slice('function pv(', 'var $c=')+slice('function astroCalc(', 'function astroPercent(')+slice('function astroPartnerFlows(', 'function AstroCashTop(')+'\nconst astroDefault=[{id:"owner",name:"Yo",base:1,premium:1},{id:"partner",name:"Mi pareja",base:1,premium:1}];',ctx);
+vm.runInContext(slice('const FUNDING_LABELS=', 'function FundingField(')+slice('function pv(', 'var $c=')+slice('function astroCalc(', 'function astroPercent(')+slice('function astroPartnerFlows(', 'function AstroCashTop(')+slice('function _C(', 'var c0=')+'\nconst astroDefault=[{id:"owner",name:"Yo",base:1,premium:1},{id:"partner",name:"Mi pareja",base:1,premium:1}];',ctx);
 const run=code=>vm.runInContext(code,ctx);
 run(`const base={settings:{},products:[],contacts:[],sales:[],purchases:[],transactions:[],payments:[],partnerLedger:[]};
 const tx=(id,amount,funding,type="Egreso",personalAmount=0)=>({id,date:"2026-12-30",type,category:"Prueba",description:id,amount,method:"Otro",funding,personalAmount});
@@ -48,3 +48,53 @@ assert.throws(()=>run('fundingReclassify({...seed,payments:[{source:"inicial",am
 assert.throws(()=>run('fundingValidate(base,{...purchase,funding:"joint",method:"Crédito"},true)'),/medio/);
 assert.throws(()=>run('fundingValidate(base,tx("inválido",10000,"owner","Egreso",20000))'),/importe/);
 console.log('OK: caja, aportes, compras, gastos, origen mixto, reinversiones, diario y validaciones');
+
+run(`
+const order808={...purchase,id:"p808",number:"OC-808",allocation:"unit",notes:"",lines:[{productId:"p",qty:2,unitCost:404000}]};
+const state808={...bought,purchases:[order808]};
+const part=(amount,method,funding="business")=>({amount,method,funding});
+const draft808={...order808,method:"Mixto",paymentParts:[part(500000,"Efectivo"),part(238000,"Transferencia"),part(70000,"Nequi","owner")]};
+const corrected808=fundingReclassify(state808,"purchase","p808",draft808,"Pago dividido").state;
+const correctedOrder=_C(state808,draft808,"Pago dividido").state;
+const expenses808={...base,transactions:[{...tx("gasto-mixto",808000,"business"),method:"Mixto",paymentParts:draft808.paymentParts}]};
+const creditDraft={...order808,method:"Mixto",paymentParts:[part(300000,"Transferencia"),part(70000,"Efectivo","owner"),part(438000,"Crédito")]};
+const credito=fundingReclassify(state808,"purchase","p808",creditDraft,"Saldo pendiente").state;
+const abono={...credito,payments:[{id:"pay100",source:"p808",amount:100000,method:"Nequi",date:"2026-12-30"}]};
+const changedDirect={...creditDraft,paymentParts:[part(300000,"Nequi"),part(70000,"Efectivo","joint"),part(438000,"Crédito")]};
+const revisedDirect=fundingReclassify(abono,"purchase","p808",changedDirect,"Cambiar medio").state;
+const baseCredit={...base,purchases:[{...order808,method:"Crédito"}],payments:[{id:"prev",source:"p808",amount:100000,method:"Nequi",date:"2026-12-30"}]};
+const mixedIncome={...base,transactions:[{...tx("ingreso-mixto",120000,"business","Ingreso"),method:"Mixto",paymentParts:[part(30000,"Transferencia","owner"),part(90000,"Efectivo")]}]};
+`);
+
+assert.equal(run('pv(state808).out'),808000);
+assert.equal(run('pv(corrected808).out'),738000);
+assert.equal(run('pv(corrected808).flows.length'),2);
+assert.equal(run('pv(corrected808).flows.find(x=>x.method==="Efectivo").amount'),500000);
+assert.equal(run('pv(corrected808).flows.find(x=>x.method==="Transferencia").amount'),238000);
+assert.equal(run('astroCalc(corrected808).funding.inventoryCapital'),70000);
+assert.equal(run('astroCalc(corrected808).funding.people.owner'),70000);
+assert.equal(run('astroCalc(corrected808).journal.reduce((n,j)=>n+j.value,0)'),808000);
+assert.equal(run('splitCashImpact(corrected808,corrected808.purchases[0],true)'),-738000);
+assert.equal(run('corrected808.purchases[0].lines===order808.lines'),true);
+assert.equal(run('pv(correctedOrder).out'),738000);
+assert.equal(run('Va(correctedOrder.purchases[0]).total'),808000);
+assert.equal(run('correctedOrder.products===state808.products'),true);
+assert.equal(run('pv(expenses808).out'),738000);
+assert.equal(run('astroCalc(expenses808).expenses'),808000);
+assert.equal(run('astroCalc(expenses808).funding.expenseCapital'),70000);
+assert.equal(run('pv(credito).out'),300000);
+assert.equal(run('pv(credito).owed'),438000);
+assert.equal(run('pv(abono).out'),400000);
+assert.equal(run('pv(abono).owed'),338000);
+assert.equal(run('pv(revisedDirect).owed'),338000);
+assert.equal(run('pv(revisedDirect).out'),400000);
+assert.equal(run('splitCashImpact(abono,abono.purchases[0],true)'),-400000);
+assert.equal(run('pv(mixedIncome).income'),120000);
+assert.equal(run('astroCalc(mixedIncome).other'),90000);
+assert.equal(run('astroCalc(mixedIncome).funding.cashCapital'),30000);
+assert.throws(()=>run('fundingValidate(state808,{...draft808,paymentParts:[part(1,"Efectivo"),part(70000,"Nequi","owner")]},true)'),/exactamente/);
+assert.throws(()=>run('fundingValidate(state808,{...draft808,paymentParts:[part(738000,"Efectivo"),part(70000,"Crédito","owner")]},true)'),/crédito/);
+assert.throws(()=>run('fundingReclassify(baseCredit,"purchase","p808",draft808,"Corrección")'),/abonos activos/);
+assert.throws(()=>run('fundingValidate(state808,{...draft808,paymentParts:[part(808000,"Efectivo"),part(0,"Nequi","owner")]},true)'),/positivo/);
+assert.throws(()=>run('fundingValidate(state808,{...draft808,paymentParts:[part(1,"Crédito"),part(807999,"Crédito")]},true)'),/una sola/);
+console.log('OK: pagos mixtos, medios, aportes, crédito, abonos, diario y corrección de compra sin duplicar inventario');
