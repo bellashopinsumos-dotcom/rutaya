@@ -11,23 +11,44 @@ export const hash = async (s: string) =>
       await crypto.subtle.digest("SHA-256", enc.encode("rutaya-access:" + s)),
     ),
   );
+let keyCache: { secret: string; key: Promise<CryptoKey> } | undefined;
 async function key(s: string) {
   if (!/^[0-9a-f]{64}$/.test(s)) throw Error("Código incorrecto.");
-  return crypto.subtle.importKey(
+  if (keyCache?.secret === s) return keyCache.key;
+  const promise = crypto.subtle.importKey(
     "raw",
     Uint8Array.from(s.match(/../g)!, (v) => parseInt(v, 16)),
     "AES-GCM",
     false,
     ["encrypt", "decrypt"],
   );
+  keyCache = {secret:s,key:promise};
+  return promise;
 }
-async function seal(s: string, value: any) {
+// Compress large vault snapshots before encryption (never after). Pairing
+// envelopes and small snapshots retain their original representation.
+export async function encodeSnapshot(value: any, compress = true) {
+  const plain = enc.encode(JSON.stringify(value));
+  if (!compress || plain.length < 65536 || typeof CompressionStream === "undefined" || typeof DecompressionStream === "undefined") return plain;
+  try {
+    const zipped = new Uint8Array(await new Response(new Blob([plain]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
+    return zipped.length < plain.length * .95 ? zipped : plain;
+  } catch { return plain; }
+}
+export async function decodeSnapshot(bytes: Uint8Array) {
+  // Legacy vaults are UTF-8 JSON; gzip starts with a magic header impossible in JSON.
+  const value = bytes[0] === 0x1f && bytes[1] === 0x8b
+    ? new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())
+    : bytes;
+  return JSON.parse(new TextDecoder().decode(value));
+}
+async function seal(s: string, value: any, compress = false) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const bytes = new Uint8Array(
     await crypto.subtle.encrypt(
       { name: "AES-GCM", iv },
       await key(s),
-      enc.encode(JSON.stringify(value)),
+      await encodeSnapshot(value, compress),
     ),
   );
   let out = String.fromCharCode(...iv);
@@ -37,15 +58,9 @@ async function seal(s: string, value: any) {
 }
 async function open(s: string, body: string) {
   const b = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
-  return JSON.parse(
-    new TextDecoder().decode(
-      await crypto.subtle.decrypt(
-        { name: "AES-GCM", iv: b.slice(0, 12) },
-        await key(s),
-        b.slice(12),
-      ),
-    ),
-  );
+  return decodeSnapshot(new Uint8Array(await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: b.slice(0, 12) }, await key(s), b.slice(12),
+  )));
 }
 async function rpc(
   action: string,
@@ -101,7 +116,7 @@ export async function push(
     invitation ? "start" : "save",
     s,
     revision,
-    await seal(s, state),
+    await seal(s, state, true),
     invitation,
   );
 }
