@@ -260,4 +260,4 @@ document.addEventListener('visibilitychange',cycle);d.addEventListener('close',c
 const goUp=document.createElement('button');goUp.id='up';goUp.className='circle';goUp.setAttribute('aria-label','Volver al inicio');goUp.textContent='↑';goUp.hidden=true;document.body.append(goUp);goUp.onclick=()=>heroEl.scrollIntoView()
 let near=true
 addEventListener('scroll',()=>{goUp.hidden=scrollY<heroEl.clientHeight*.85;if(near!==(scrollY<100)){near=!near;cycle()}},{passive:true})
-</script><script src="../worlds.js?v=2"></script><script src="./store.js?v=14"></script></html>
+</script><script src="../worlds.js?v=2"></script><script src="./store.js?v=15"></script></html>
