@@ -57,11 +57,11 @@ function orbitMove(n){
 function syncHeroAvailability(){
  const live=shop.products.filter(p=>p.stock>0),sig=JSON.stringify(live)
  if(last===sig)return
- last=sig;heroes=live.filter(p=>p.styling?.hero!==false);houseList=live.filter(p=>p.styling?.house!==false)
+ last=sig;heroes=live.filter(p=>p.styling?.hero!==false);houseList=live;const curated=live.some(p=>p.styling?.hero===true);$('.controls').style.display=heroes.length<2?'none':'';orbitEl.style.display=live.length?'':'none'
  $('.controls').hidden=heroes.length<2;orbitEl.hidden=!houseList.length
  $('#sky').innerHTML=heroes.map(p=>{
  const ref=' data-product="'+esc(p.id)+'"'
- return '<article class="scene world-theme" data-world="'+esc(worldStyle(p))+'"><div class=art></div><div class=shade></div>'+bottle(p)+'<button class=focusBottle '+ref+' aria-label="'+esc(p.name)+'"></button><div class=copy><div class=label>'+esc(p.brand)+'</div><h1>'+esc(titleOf(p))+'</h1><div class=spec>'+lineLabel(p.line)+(genderOf(p)?' · '+esc(genderOf(p)):'')+'</div><p>'+esc(p.description||(black(p)?'Absenta, lavanda y vainilla negra. Una estela dulce y especiada para después del atardecer.':''))+'</p>'+pyramid(p)+'<div class=actions><button class=cta '+ref+'>Ver fragancia ⟶</button><button class=primaryBuy data-add="'+esc(p.id)+'" aria-label="Agregar a la bolsa">'+icon('bag')+'</button><button class=circle data-fav="'+esc(p.id)+'" aria-label="Favorito">'+icon('heart',shop.favorites.includes(p.id))+'</button></div></div></article>'
+ return '<article class="scene world-theme" data-world="'+esc(worldStyle(p))+'"><div class=art></div><div class=shade></div>'+bottle(p)+'<button class=focusBottle '+ref+' aria-label="'+esc(p.name)+'"></button><div class=copy><div class=label>'+(curated?'Más vendidos · ':'')+esc(p.brand)+'</div><h1>'+esc(titleOf(p))+'</h1><div class=spec>'+lineLabel(p.line)+(genderOf(p)?' · '+esc(genderOf(p)):'')+'</div><p>'+esc(p.description||(black(p)?'Absenta, lavanda y vainilla negra. Una estela dulce y especiada para después del atardecer.':''))+'</p>'+pyramid(p)+'<div class=actions><button class=cta '+ref+'>Ver fragancia ⟶</button><button class=primaryBuy data-add="'+esc(p.id)+'" aria-label="Agregar a la bolsa">'+icon('bag')+'</button><button class=circle data-fav="'+esc(p.id)+'" aria-label="Favorito">'+icon('heart',shop.favorites.includes(p.id))+'</button></div></div></article>'
  }).join('')||'<article class="scene active p0"><div class=art></div><div class=copy><h1>ASTRÉON</h1><a class=cta href="#collection">Explorar tienda</a></div></article>'
  $('.showcase').querySelectorAll('.pick').forEach(b=>b.remove())
  $('.showcase').insertAdjacentHTML('beforeend',houseList.map(p=>'<button class="pick" aria-label="'+esc(p.name)+'">'+bottle(p)+'</button>').join(''))
