@@ -41,24 +41,26 @@
   let best=Object.keys(scores).sort((a,b)=>scores[b]-scores[a])[0];
   return scores[best]>0?best:'';
  }
+ const customImage=v=>typeof v==='string'&&v.length<=64000&&/^data:image\/webp;base64,[A-Za-z0-9+/=]+$/.test(v);
  function resolve(p){const st=p.styling||{},seed=hash(p.sku||p.id||p.name||'ASTREON'),f=family(p);
   let id=/^(0|[1-9]\d*)$/.test(String(st.sky??''))&&worlds[Number(st.sky)]?Number(st.sky):null;
   if(id===null){if(f)id=group[f][seed%group[f].length];else if(/212.*vip.*black/i.test(p.name))id=0;else if(/creed/i.test(p.name))id=1;else if(/layton/i.test(p.name))id=2;else id=seed%worlds.length;}
   const preset=light.find(row=>row[0]===st.light)||((st.sky!==undefined&&st.sky!==''&&st.light!=='auto')?light[0]:light[(seed>>>9)%light.length]);
-  const w=worlds[id];return {...w,detected:f,finish:preset[0],finishName:preset[1],bg:preset[2]+', url("'+w.url+'")'};
+  const w=st.sky==='custom'&&customImage(st.customSky)?{...worlds[id],id:'custom',name:'Fondo personalizado',url:st.customSky}:worlds[id];return {...w,detected:f,finish:preset[0],finishName:preset[1],bg:preset[2]+', url("'+w.url+'")'};
  }
- function editor(h,p,s,update){
+ function editor(h,p,s,update,customControl){
   const w=resolve(p),options=(arr)=>arr.map(([value,label])=>h('option',{key:value,value},label));
   const select=(label,value,onChange,opts)=>h('label',{style:{display:'grid',gap:5,fontWeight:600}},label,h('select',{value,onChange:e=>onChange(e.target.value),style:{width:'100%'}},opts));
   return h('div',{style:{display:'grid',gap:10,padding:12,border:'1px solid #d7d2e4',borderRadius:12}},
    h('strong',null,'Universo visual · '+worlds.length+' mundos'),
    select('Para quién es el perfume',s.gender||'',v=>update({gender:v}),options([['','Sin clasificar'],['Hombre','Hombre'],['Mujer','Mujer'],['Unisex','Unisex']])),
    select('Familia olfativa',s.family||'',v=>update({family:v}),options([['','Automática según las notas y descripción'],...families])),
-   select('Fondo espacial',s.sky??'',v=>update({sky:v}),options([['','Automático según familia'],...worlds.map(w=>[w.id,w.name])])),
+   select('Fondo espacial',s.sky??'',v=>update({sky:v}),options([['','Automático según familia'],...worlds.map(w=>[w.id,w.name]),...(customImage(s.customSky)?[['custom','Mi fondo personalizado']]:[])])),
+   customControl||null,
    select('Iluminación',s.light||(s.sky!==''&&s.sky!=null?'natural':'auto'),v=>update({light:v}),options([['auto','Automática'],...light.map(x=>[x[0],x[1]])])),
    h('div',{style:{borderRadius:10,aspectRatio:'16 / 9',backgroundImage:w.bg,backgroundPosition:'center',backgroundSize:'cover',position:'relative',overflow:'hidden',display:'grid',placeItems:'center'}},p.photo?h('img',{src:p.photo,alt:'Vista previa',style:{position:'absolute',height:'76%',maxWidth:'55%',objectFit:'contain',filter:'drop-shadow(0 8px 10px #0008)'}}):null),
    h('small',null,w.name+' · '+w.finishName+(w.detected?' · '+(families.find(x=>x[0]===w.detected)||[])[1]: ' · Familia por definir')),
-   h('small',null,'El fondo no modifica tu foto. Elige la familia y deja el mundo automático, o selecciona el paisaje y su iluminación a tu gusto.')
+   h('small',null,'El fondo no modifica tu foto. Puedes usar un mundo predeterminado o subir tu propio paisaje y ajustar su iluminación.')
   );
  }
  root.AstreonWorlds={worlds,families,resolve,editor};
