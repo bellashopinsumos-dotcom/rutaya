@@ -98,3 +98,31 @@ assert.throws(()=>run('fundingReclassify(baseCredit,"purchase","p808",draft808,"
 assert.throws(()=>run('fundingValidate(state808,{...draft808,paymentParts:[part(808000,"Efectivo"),part(0,"Nequi","owner")]},true)'),/positivo/);
 assert.throws(()=>run('fundingValidate(state808,{...draft808,paymentParts:[part(1,"Crédito"),part(807999,"Crédito")]},true)'),/una sola/);
 console.log('OK: pagos mixtos, medios, aportes, crédito, abonos, diario y corrección de compra sin duplicar inventario');
+
+run(`
+const fullCredit={...base,purchases:[{...order808,method:"Crédito"}],payments:[{id:"pago808",source:"p808",amount:808000,method:"Transferencia",date:"2026-12-29",note:"Pago completo"}]};
+const splitAbono={...fullCredit.payments[0],method:"Mixto",paymentParts:[part(70000,"Transferencia","owner"),part(738000,"Efectivo","business")]};
+const correctedAbono=abonoReclassify(fullCredit,"pago808",splitAbono,"Aporte personal").state;
+const singleAbono=abonoReclassify(fullCredit,"pago808",{...fullCredit.payments[0],funding:"joint"},"Aporte").state;
+const voidedAbono={...correctedAbono,payments:correctedAbono.payments.map(p=>({...p,voided:"Anulado"}))};
+`);
+
+assert.equal(run('pv(fullCredit).out'),808000);
+assert.equal(run('pv(correctedAbono).out'),738000);
+assert.equal(run('pv(correctedAbono).owed'),0);
+assert.equal(run('pv(correctedAbono).debtPaid'),808000);
+assert.equal(run('astroCalc(correctedAbono).funding.inventoryCapital'),70000);
+assert.equal(run('astroCalc(correctedAbono).funding.people.owner'),70000);
+assert.equal(run('astroCalc(correctedAbono).journal.filter(j=>j.debit==="Proveedores").reduce((n,j)=>n+j.value,0)'),808000);
+assert.equal(run('correctedAbono.payments.length'),1);
+assert.equal(run('correctedAbono.payments[0].amount'),808000);
+assert.equal(run('correctedAbono.payments[0].date'),"2026-12-29");
+assert.equal(run('correctedAbono.purchases===fullCredit.purchases'),true);
+assert.equal(run('pv(singleAbono).out'),0);
+assert.equal(run('pv(singleAbono).owed'),0);
+assert.equal(run('astroCalc(singleAbono).funding.people.joint'),808000);
+assert.equal(run('pv(voidedAbono).owed'),808000);
+assert.equal(run('astroCalc(voidedAbono).funding.inventoryCapital'),0);
+assert.throws(()=>run('abonoReclassify(fullCredit,"pago808",{...splitAbono,paymentParts:[part(70000,"Transferencia","owner"),part(737000,"Efectivo")]},"Motivo")'),/exactamente/);
+assert.throws(()=>run('abonoReclassify(fullCredit,"pago808",{...splitAbono,paymentParts:[part(70000,"Crédito"),part(738000,"Efectivo")]},"Motivo")'),/crédito/);
+console.log("OK: edición de abonos activos sin cambiar deuda, fecha, compra ni importe");
