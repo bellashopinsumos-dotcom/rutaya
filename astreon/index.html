@@ -167,7 +167,7 @@ dialog:has(.cinema){width:min(100vw,620px);max-width:100vw}
   <button class="line-world p1" data-line="Importada 1.1" aria-pressed="false"><div class="line-art"></div><div class="line-content"><small>Importada 1.1</small><h3>Línea accesible</h3><p>Descubre tu próxima fragancia.</p><span class="line-action">Explorar colección</span></div></button>
   <button class="line-world p4" data-line="Original premium" aria-pressed="false"><div class="line-art"></div><div class="line-content"><small>Perfumería original</small><h3>Línea premium</h3><p id="premium-line-copy">Muy pronto. Dinos qué perfume te gustaría encontrar.</p><span class="line-action">Descubrir premium</span></div></button>
 </div>
-<div id="shop-lines" aria-label="Línea de perfumes"></div>
+<div id="shop-lines" aria-label="Línea de perfumes"></div><section class="gender-selection" aria-label="Filtrar por género"><div class="gender-heading">¿Para quién buscas?</div><div id="shop-genders" role="group" aria-label="Perfumes para hombre, mujer y unisex"></div></section>
 <div class="shop-tools"><input id="shop-search" type="search" placeholder="Buscar perfume, marca o nota" aria-label="Buscar en catálogo"><select id="shop-category" aria-label="Categoría"><option value="">Todas las categorías</option></select><select id="shop-sort" aria-label="Ordenar"><option value="default">Disponibilidad</option><option value="low">Menor precio</option><option value="high">Mayor precio</option><option value="az">Nombre A–Z</option></select></div>
 <p id="shop-results" aria-live="polite"></p><div class="shop-grid" id="shop-grid"><div class="shop-empty"><p>Cargando catálogo…</p></div></div>
 </section>
@@ -260,4 +260,4 @@ document.addEventListener('visibilitychange',cycle);d.addEventListener('close',c
 const goUp=document.createElement('button');goUp.id='up';goUp.className='circle';goUp.setAttribute('aria-label','Volver al inicio');goUp.textContent='↑';goUp.hidden=true;document.body.append(goUp);goUp.onclick=()=>heroEl.scrollIntoView()
 let near=true
 addEventListener('scroll',()=>{goUp.hidden=scrollY<heroEl.clientHeight*.85;if(near!==(scrollY<100)){near=!near;cycle()}},{passive:true})
-</script><script src="../worlds.js?v=2"></script><script src="./store.js?v=13"></script></html>
+</script><script src="../worlds.js?v=2"></script><script src="./store.js?v=14"></script></html>
